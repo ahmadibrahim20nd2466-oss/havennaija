@@ -1,0 +1,238 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Core Primitives
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'ahmadibrahim20nd2466@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isSignedIn()
+          && request.auth.token.email_verified == true
+          && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isValidDistrict(val) {
+      return val in [
+        'Wuse II',
+        'Maitama',
+        'Guzape',
+        'Gwarinpa',
+        'Jabi',
+        'Katampe',
+        'Lugbe',
+        'Lokogoma'
+      ];
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'role', 'createdAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 200
+        && data.role == 'admin'
+        && data.createdAt is timestamp;
+    }
+
+    function isValidListing(data) {
+      return data.keys().hasAll([
+          'refCode', 'title', 'district', 'addressNote', 'listingType',
+          'propertyType', 'archetype', 'bedrooms', 'bathrooms', 'parking',
+          'areaSqm', 'featured', 'verifiedDate', 'titleDocument',
+          'powerProfile', 'waterProfile', 'description', 'basePrice',
+          'unitLabel', 'agencyFeePct', 'legalFeePct', 'cautionFee',
+          'serviceCharge', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'refCode', 'title', 'district', 'addressNote', 'listingType',
+          'propertyType', 'archetype', 'imageUrl', 'bedrooms', 'bathrooms',
+          'parking', 'areaSqm', 'featured', 'verifiedDate', 'titleDocument',
+          'powerProfile', 'waterProfile', 'description', 'basePrice',
+          'unitLabel', 'agencyFeePct', 'legalFeePct', 'cautionFee',
+          'serviceCharge', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.refCode is string && data.refCode.size() >= 3 && data.refCode.size() <= 32 && data.refCode.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 120
+        && isValidDistrict(data.district)
+        && data.addressNote is string && data.addressNote.size() >= 3 && data.addressNote.size() <= 200
+        && data.listingType in ['rent', 'buy', 'shortlet']
+        && data.propertyType is string && data.propertyType.size() >= 2 && data.propertyType.size() <= 60
+        && data.archetype in ['duplex', 'terrace', 'apartment', 'villa', 'penthouse', 'bungalow', 'land']
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500 && (data.imageUrl == '' || data.imageUrl.matches('^(/|https://).*'))))
+        && data.bedrooms is number && data.bedrooms >= 0 && data.bedrooms <= 30
+        && data.bathrooms is number && data.bathrooms >= 0 && data.bathrooms <= 30
+        && data.parking is number && data.parking >= 0 && data.parking <= 50
+        && data.areaSqm is number && data.areaSqm >= 0 && data.areaSqm <= 100000
+        && data.featured is bool
+        && data.verifiedDate is string && data.verifiedDate.size() >= 4 && data.verifiedDate.size() <= 40
+        && data.titleDocument is string && data.titleDocument.size() >= 2 && data.titleDocument.size() <= 120
+        && data.powerProfile is string && data.powerProfile.size() >= 2 && data.powerProfile.size() <= 120
+        && data.waterProfile is string && data.waterProfile.size() >= 2 && data.waterProfile.size() <= 120
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 1200
+        && data.basePrice is number && data.basePrice > 0 && data.basePrice <= 50000000000
+        && data.unitLabel in ['/ yr', 'total', '/ night']
+        && data.agencyFeePct is number && data.agencyFeePct >= 0 && data.agencyFeePct <= 20
+        && data.legalFeePct is number && data.legalFeePct >= 0 && data.legalFeePct <= 20
+        && data.cautionFee is number && data.cautionFee >= 0 && data.cautionFee <= 100000000
+        && data.serviceCharge is number && data.serviceCharge >= 0 && data.serviceCharge <= 100000000
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInspection(data) {
+      return data.keys().hasAll([
+          'bookingCode', 'propertyRef', 'propertyTitle', 'fullName',
+          'phone', 'preferredDate', 'preferredSlot', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'bookingCode', 'propertyRef', 'propertyTitle', 'fullName',
+          'phone', 'preferredDate', 'preferredSlot', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.bookingCode is string && data.bookingCode.size() >= 3 && data.bookingCode.size() <= 32 && data.bookingCode.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.propertyRef is string && data.propertyRef.size() >= 3 && data.propertyRef.size() <= 32 && data.propertyRef.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.propertyTitle is string && data.propertyTitle.size() >= 3 && data.propertyTitle.size() <= 120
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100
+        && data.phone is string && data.phone.size() >= 10 && data.phone.size() <= 20 && data.phone.matches('^[+0-9\\-\\s]{10,20}$')
+        && data.preferredDate is string && data.preferredDate.size() >= 8 && data.preferredDate.size() <= 20
+        && data.preferredSlot in ['10:00 AM', '12:30 PM', '3:00 PM', '4:30 PM']
+        && data.status in ['pending', 'confirmed', 'completed', 'cancelled']
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidPropertyRequest(data) {
+      return data.keys().hasAll([
+          'requestCode', 'listingType', 'district', 'bedrooms',
+          'maxBudget', 'fullName', 'phone', 'notes', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'requestCode', 'listingType', 'district', 'bedrooms',
+          'maxBudget', 'fullName', 'phone', 'notes', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.requestCode is string && data.requestCode.size() >= 3 && data.requestCode.size() <= 32 && data.requestCode.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.listingType in ['rent', 'buy', 'shortlet']
+        && (data.district == 'Any AMAC District' || isValidDistrict(data.district))
+        && data.bedrooms is string && data.bedrooms.size() >= 2 && data.bedrooms.size() <= 30
+        && data.maxBudget is string && data.maxBudget.size() >= 2 && data.maxBudget.size() <= 50
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100
+        && data.phone is string && data.phone.size() >= 10 && data.phone.size() <= 20 && data.phone.matches('^[+0-9\\-\\s]{10,20}$')
+        && data.notes is string && data.notes.size() <= 600
+        && data.status in ['new', 'sourcing', 'matched', 'closed']
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid)
+        && isAdmin()
+        && isValidAdminRecord(incoming())
+        && incoming().uid == uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(uid) && isAdmin() && uid != request.auth.uid;
+    }
+
+    match /listings/{listingId} {
+      allow get: if isValidId(listingId);
+      allow list: if true;
+      allow create: if isSignedIn()
+        && isValidId(listingId)
+        && isValidListing(incoming())
+        && isAdmin()
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(listingId)
+        && isValidListing(incoming())
+        && isAdmin()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'district', 'addressNote', 'listingType', 'propertyType',
+          'archetype', 'imageUrl', 'bedrooms', 'bathrooms', 'parking',
+          'areaSqm', 'featured', 'verifiedDate', 'titleDocument',
+          'powerProfile', 'waterProfile', 'description', 'basePrice',
+          'unitLabel', 'agencyFeePct', 'legalFeePct', 'cautionFee',
+          'serviceCharge', 'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && isValidId(listingId) && isAdmin();
+    }
+
+    match /inspections/{inspectionId} {
+      allow get: if isValidId(inspectionId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(inspectionId)
+        && isValidInspection(incoming())
+        && incoming().status == 'pending'
+        && !('updatedAt' in incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(inspectionId)
+        && isValidInspection(incoming())
+        && isAdmin()
+        && incoming().bookingCode == existing().bookingCode
+        && incoming().propertyRef == existing().propertyRef
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(inspectionId) && isAdmin();
+    }
+
+    match /requests/{requestId} {
+      allow get: if isValidId(requestId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(requestId)
+        && isValidPropertyRequest(incoming())
+        && incoming().status == 'new'
+        && !('updatedAt' in incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(requestId)
+        && isValidPropertyRequest(incoming())
+        && isAdmin()
+        && incoming().requestCode == existing().requestCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(requestId) && isAdmin();
+    }
+  }
+}

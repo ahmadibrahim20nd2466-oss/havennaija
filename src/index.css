@@ -1,0 +1,126 @@
+@import "tailwindcss";
+
+@theme {
+  /* HavenNaija Brand Colors */
+  --color-forest: #1B4332;
+  --color-forest-hover: #143326;
+  --color-forest-soft: #274E3D;
+  --color-gold: #D4AF37;
+  --color-gold-dark: #735C00;
+  --color-gold-container: #FFEFCC;
+  --color-on-gold-container: #3C2F00;
+
+  /* Neutrals & Surfaces */
+  --color-canvas: #F7F9F7;
+  --color-surface: #FFFFFF;
+  --color-surface-soft: #EBF3EC;
+  --color-surface-high: #DDE4DE;
+  --color-ink: #202B25;
+  --color-ink-muted: #414844;
+  --color-outline: #717973;
+  --color-outline-soft: #C1C8C2;
+
+  /* Semantic States */
+  --color-verified-bg: #CFFBE2;
+  --color-verified-ink: #0E3727;
+  --color-error: #BA1A1A;
+  --color-error-bg: #FFDAD6;
+  --color-error-ink: #410002;
+  --color-whatsapp: #166534;
+  --color-whatsapp-hover: #14532D;
+
+  /* Typography */
+  --font-display: "Playfair Display", Georgia, serif;
+  --font-sans: "Alata", system-ui, -apple-system, sans-serif;
+  --font-mono: "Source Code Pro", ui-monospace, SFMono-Regular, monospace;
+
+  /* Shadows */
+  --shadow-card-hover: 0 10px 25px -5px rgba(27, 67, 50, 0.08), 0 4px 10px -6px rgba(27, 67, 50, 0.04);
+  --shadow-drawer: -12px 0 40px -8px rgba(27, 67, 50, 0.14);
+
+  /* Radii */
+  --radius-btn: 8px;
+  --radius-input: 12px;
+  --radius-card: 16px;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-sans);
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+  }
+
+  h1, h2, h3, .font-editorial {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--color-forest);
+    outline-offset: 2px;
+  }
+}
+
+/* Smooth drawer and fade motion respecting reduced-motion */
+@keyframes drawerSlideIn {
+  from {
+    transform: translateX(100%);
+    opacity: 0.92;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@keyframes backdropFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes subtleReveal {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-drawer-in {
+  animation: drawerSlideIn 250ms cubic-bezier(0.2, 0, 0, 1) forwards;
+}
+
+.animate-backdrop-in {
+  animation: backdropFadeIn 200ms ease-out forwards;
+}
+
+.animate-reveal {
+  animation: subtleReveal 200ms cubic-bezier(0.2, 0, 0, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .animate-drawer-in,
+  .animate-backdrop-in,
+  .animate-reveal {
+    animation: none !important;
+  }
+  * {
+    transition-duration: 0.01ms !important;
+  }
+}

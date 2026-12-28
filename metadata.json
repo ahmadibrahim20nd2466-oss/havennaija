@@ -1,0 +1,6 @@
+{
+  "name": "HavenNaija",
+  "description": "Verified Homes, Zero Stress — Abuja's trust-first real estate marketplace with transparent Total Package pricing and WhatsApp physical inspection booking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

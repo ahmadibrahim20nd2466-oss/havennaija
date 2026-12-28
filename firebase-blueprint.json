@@ -1,0 +1,344 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted HavenNaija administrator account record used for RBAC verification.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "role", "createdAt"]
+    },
+    "PropertyListing": {
+      "title": "PropertyListing",
+      "description": "A verified Abuja real estate listing managed by HavenNaija administrators.",
+      "type": "object",
+      "properties": {
+        "refCode": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "district": {
+          "type": "string",
+          "enum": [
+            "Wuse II",
+            "Maitama",
+            "Guzape",
+            "Gwarinpa",
+            "Jabi",
+            "Katampe",
+            "Lugbe",
+            "Lokogoma"
+          ]
+        },
+        "addressNote": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "listingType": {
+          "type": "string",
+          "enum": ["rent", "buy", "shortlet"]
+        },
+        "propertyType": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "archetype": {
+          "type": "string",
+          "enum": ["duplex", "terrace", "apartment", "villa", "penthouse", "bungalow", "land"]
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "bedrooms": {
+          "type": "number"
+        },
+        "bathrooms": {
+          "type": "number"
+        },
+        "parking": {
+          "type": "number"
+        },
+        "areaSqm": {
+          "type": "number"
+        },
+        "featured": {
+          "type": "boolean"
+        },
+        "verifiedDate": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "titleDocument": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "powerProfile": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "waterProfile": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "basePrice": {
+          "type": "number"
+        },
+        "unitLabel": {
+          "type": "string",
+          "enum": ["/ yr", "total", "/ night"]
+        },
+        "agencyFeePct": {
+          "type": "number"
+        },
+        "legalFeePct": {
+          "type": "number"
+        },
+        "cautionFee": {
+          "type": "number"
+        },
+        "serviceCharge": {
+          "type": "number"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "refCode",
+        "title",
+        "district",
+        "addressNote",
+        "listingType",
+        "propertyType",
+        "archetype",
+        "bedrooms",
+        "bathrooms",
+        "parking",
+        "areaSqm",
+        "featured",
+        "verifiedDate",
+        "titleDocument",
+        "powerProfile",
+        "waterProfile",
+        "description",
+        "basePrice",
+        "unitLabel",
+        "agencyFeePct",
+        "legalFeePct",
+        "cautionFee",
+        "serviceCharge",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InspectionBooking": {
+      "title": "InspectionBooking",
+      "description": "Public Physical Inspection booking request containing PII readable only by admins.",
+      "type": "object",
+      "properties": {
+        "bookingCode": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "propertyRef": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "propertyTitle": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 20,
+          "pattern": "^[+0-9\\-\\s]{10,20}$"
+        },
+        "preferredDate": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 20
+        },
+        "preferredSlot": {
+          "type": "string",
+          "enum": ["10:00 AM", "12:30 PM", "3:00 PM", "4:30 PM"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "confirmed", "completed", "cancelled"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "bookingCode",
+        "propertyRef",
+        "propertyTitle",
+        "fullName",
+        "phone",
+        "preferredDate",
+        "preferredSlot",
+        "status",
+        "createdAt"
+      ]
+    },
+    "PropertyRequest": {
+      "title": "PropertyRequest",
+      "description": "Private client property sourcing request containing PII readable only by admins.",
+      "type": "object",
+      "properties": {
+        "requestCode": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "listingType": {
+          "type": "string",
+          "enum": ["rent", "buy", "shortlet"]
+        },
+        "district": {
+          "type": "string",
+          "enum": [
+            "Any AMAC District",
+            "Wuse II",
+            "Maitama",
+            "Guzape",
+            "Gwarinpa",
+            "Jabi",
+            "Katampe",
+            "Lugbe",
+            "Lokogoma"
+          ]
+        },
+        "bedrooms": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 30
+        },
+        "maxBudget": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 50
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 20,
+          "pattern": "^[+0-9\\-\\s]{10,20}$"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "status": {
+          "type": "string",
+          "enum": ["new", "sourcing", "matched", "closed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "requestCode",
+        "listingType",
+        "district",
+        "bedrooms",
+        "maxBudget",
+        "fullName",
+        "phone",
+        "notes",
+        "status",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Administrator registry for RBAC checks; writable only by existing verified admins."
+    },
+    "/listings/{listingId}": {
+      "schema": { "$ref": "#/entities/PropertyListing" },
+      "description": "Publicly readable verified Abuja property catalog managed by admins."
+    },
+    "/inspections/{inspectionId}": {
+      "schema": { "$ref": "#/entities/InspectionBooking" },
+      "description": "Create-only public inspection booking intake; read/update/delete restricted strictly to verified admins."
+    },
+    "/requests/{requestId}": {
+      "schema": { "$ref": "#/entities/PropertyRequest" },
+      "description": "Create-only public property sourcing requests; read/update/delete restricted strictly to verified admins."
+    }
+  }
+}
