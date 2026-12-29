@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
   ArrowLeft,
@@ -6,6 +6,8 @@ import {
   Calendar,
   CheckCircle2,
   ClipboardList,
+  ImagePlus,
+  Link2,
   LogOut,
   MessageCircle,
   Plus,
@@ -14,6 +16,7 @@ import {
   Star,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { DISTRICT_LIST, PROPERTY_LISTINGS } from '../data/properties';
 import {
@@ -28,8 +31,10 @@ import {
   deleteListingFromFirestore,
   deleteRequestAdmin,
   fetchInspectionsAdmin,
+  fetchJobClips,
   fetchListingsFromFirestore,
   fetchRequestsAdmin,
+  fetchSiteMedia,
   FirestoreInspection,
   FirestoreRequest,
   InspectionStatus,
@@ -37,6 +42,7 @@ import {
   toggleListingFeatured,
   updateInspectionStatus,
   updateRequestStatus,
+  uploadPropertyImage,
 } from '../lib/firestoreService';
 import {
   DistrictName,
@@ -45,13 +51,18 @@ import {
   PropertyArchetype,
   PropertyListing,
 } from '../types/property';
+import { DEFAULT_SITE_MEDIA, JobClip, SiteMediaConfig } from '../types/siteMedia';
+import { SiteMediaManager } from './SiteMediaManager';
+import { HAVEN_LOGO_SRC } from './SplashScreen';
 
 interface AdminPortalProps {
   onBackToSite: () => void;
   onListingsChanged: (listings: PropertyListing[]) => void;
+  onSiteMediaChanged: (media: SiteMediaConfig) => void;
+  onJobClipsChanged: (clips: JobClip[]) => void;
 }
 
-type AdminTab = 'inspections' | 'requests' | 'listings';
+type AdminTab = 'inspections' | 'requests' | 'listings' | 'media';
 
 const PRESET_PHOTOS = [
   { label: 'Maitama Villa Exterior', value: '/assets/aistudio/image_1_1e5fbb14.png' },
@@ -60,6 +71,8 @@ const PRESET_PHOTOS = [
   { label: 'Guzape Hillside Pool Villa', value: '/assets/aistudio/image_4_5e8e94a1.png' },
   { label: 'Jabi Serviced Apartment', value: '/assets/aistudio/image_5_7c0b3097.png' },
   { label: 'Katampe 1200 sqm Plot', value: '/assets/aistudio/image_6_d05b39dc.png' },
+  { label: 'Lokogoma Estate Apartment', value: '/src/assets/images/lokogoma_estate_apartment_1798548586731.jpg' },
+  { label: 'Lugbe Shortlet Living Room', value: '/src/assets/images/lugbe_shortlet_interior_1798548586262.jpg' },
 ];
 
 const INSPECTION_STATUSES: InspectionStatus[] = ['pending', 'confirmed', 'completed', 'cancelled'];
@@ -68,6 +81,8 @@ const REQUEST_STATUSES: RequestStatus[] = ['new', 'sourcing', 'matched', 'closed
 export const AdminPortal: React.FC<AdminPortalProps> = ({
   onBackToSite,
   onListingsChanged,
+  onSiteMediaChanged,
+  onJobClipsChanged,
 }) => {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
@@ -84,6 +99,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [inspections, setInspections] = useState<FirestoreInspection[]>([]);
   const [requests, setRequests] = useState<FirestoreRequest[]>([]);
   const [listings, setListings] = useState<PropertyListing[]>([]);
+  const [siteMedia, setSiteMedia] = useState<SiteMediaConfig>(DEFAULT_SITE_MEDIA);
+  const [jobClips, setJobClips] = useState<JobClip[]>([]);
 
   const [showAddForm, setShowAddForm] = useState(false);
   const [savingListing, setSavingListing] = useState(false);
@@ -98,6 +115,14 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [propertyType, setPropertyType] = useState('Terrace Duplex');
   const [archetype, setArchetype] = useState<PropertyArchetype>('terrace');
   const [imageUrl, setImageUrl] = useState(PRESET_PHOTOS[0].value);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [localPreviewUrl, setLocalPreviewUrl] = useState<string>('');
+  const [customImageUrl, setCustomImageUrl] = useState('');
+  const [imageSourceMode, setImageSourceMode] = useState<'upload' | 'url' | 'preset'>('upload');
+  const [isDragging, setIsDragging] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [uploadError, setUploadError] = useState('');
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [bedrooms, setBedrooms] = useState(3);
   const [bathrooms, setBathrooms] = useState(4);
   const [parking, setParking] = useState(2);
@@ -113,6 +138,45 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [description, setDescription] = useState('');
   const [featured, setFeatured] = useState(true);
   const [formError, setFormError] = useState('');
+
+  useEffect(() => {
+    return () => {
+      if (localPreviewUrl) {
+        URL.revokeObjectURL(localPreviewUrl);
+      }
+    };
+  }, [localPreviewUrl]);
+
+  const handlePickImageFile = (file: File | undefined) => {
+    if (!file) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setUploadError('Please select a JPG, PNG, or WebP image file.');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setUploadError('Image file must be smaller than 10 MB.');
+      return;
+    }
+    if (localPreviewUrl) {
+      URL.revokeObjectURL(localPreviewUrl);
+    }
+    setUploadError('');
+    setSelectedFile(file);
+    setLocalPreviewUrl(URL.createObjectURL(file));
+    setImageSourceMode('upload');
+  };
+
+  const handleClearSelectedFile = () => {
+    if (localPreviewUrl) {
+      URL.revokeObjectURL(localPreviewUrl);
+    }
+    setLocalPreviewUrl('');
+    setSelectedFile(null);
+    setUploadError('');
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
 
   const flashMessage = (msg: string) => {
     setStatusMessage(msg);
@@ -153,14 +217,20 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     setLoadingData(true);
     setDataError('');
     try {
-      const [insList, reqList, propList] = await Promise.all([
+      const [insList, reqList, propList, mediaCfg, clipList] = await Promise.all([
         fetchInspectionsAdmin(),
         fetchRequestsAdmin(),
         fetchListingsFromFirestore(),
+        fetchSiteMedia(),
+        fetchJobClips(),
       ]);
       setInspections(insList);
       setRequests(reqList);
       setListings(propList);
+      setSiteMedia(mediaCfg);
+      setJobClips(clipList);
+      onSiteMediaChanged(mediaCfg);
+      onJobClipsChanged(clipList);
       if (propList.length > 0) {
         onListingsChanged(propList);
       }
@@ -173,7 +243,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     } finally {
       setLoadingData(false);
     }
-  }, [isAdmin, onListingsChanged]);
+  }, [isAdmin, onListingsChanged, onSiteMediaChanged, onJobClipsChanged]);
 
   useEffect(() => {
     if (authReady && isAdmin) {
@@ -263,8 +333,39 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     }
 
     setFormError('');
+    setUploadError('');
     setSavingListing(true);
     try {
+      let finalImageUrl = imageUrl;
+
+      if (imageSourceMode === 'upload' && selectedFile) {
+        setUploadingImage(true);
+        try {
+          finalImageUrl = await uploadPropertyImage(selectedFile, refCode.trim(), 0);
+        } catch (uploadErr) {
+          const rawMsg = uploadErr instanceof Error ? uploadErr.message : '';
+          setFormError(
+            rawMsg && !rawMsg.includes('storage/')
+              ? rawMsg
+              : 'Image upload to Firebase Storage was blocked or not enabled yet. Check your Storage rules in Firebase Console, or switch to Image URL / Preset Photo below.',
+          );
+          return;
+        } finally {
+          setUploadingImage(false);
+        }
+      } else if (imageSourceMode === 'url') {
+        const trimmed = customImageUrl.trim();
+        if (!trimmed) {
+          setFormError('Please paste an image URL starting with https:// or upload a file.');
+          return;
+        }
+        if (!trimmed.startsWith('https://') && !trimmed.startsWith('/')) {
+          setFormError('Image URL must start with https://.');
+          return;
+        }
+        finalImageUrl = trimmed;
+      }
+
       const unitLabel = listingType === 'buy' ? 'total' : listingType === 'shortlet' ? '/ night' : '/ yr';
       await createListingInFirestore(
         {
@@ -275,7 +376,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           listingType,
           propertyType: propertyType.trim() || 'Residence',
           archetype,
-          imageUrl,
+          imageUrl: finalImageUrl,
           bedrooms,
           bathrooms,
           parking,
@@ -297,6 +398,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       setTitle('');
       setAddressNote('');
       setDescription('');
+      setCustomImageUrl('');
+      handleClearSelectedFile();
       setRefCode(`HN-ABJ-${Math.floor(500 + Math.random() * 499)}`);
       setShowAddForm(false);
       flashMessage('Verified listing published to Firestore.');
@@ -304,6 +407,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     } catch {
       setFormError('Could not save listing. Verify all fields and try again.');
     } finally {
+      setUploadingImage(false);
       setSavingListing(false);
     }
   };
@@ -376,9 +480,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   if (!authReady || checkingRole) {
     return (
       <div className="min-h-screen bg-[#F7F9F7] flex items-center justify-center px-4">
-        <div className="text-center">
-          <p className="font-display text-2xl font-bold text-[#1B4332]">HavenNaija</p>
-          <p className="text-sm text-[#414844] mt-2">Checking administrator session…</p>
+        <div className="flex flex-col items-center gap-3">
+          <img
+            src={HAVEN_LOGO_SRC}
+            alt="HavenNaija — Verified Homes, Zero Stress"
+            className="h-20 w-auto object-contain mix-blend-multiply select-none"
+          />
+          <p className="text-sm text-[#414844]">Checking administrator session…</p>
         </div>
       </div>
     );
@@ -389,13 +497,18 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     return (
       <div className="min-h-screen bg-[#F7F9F7] flex flex-col">
         <header className="bg-[#FFFFFF] border-b border-[#C1C8C2]">
-          <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-6">
+          <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 h-[72px] sm:h-[78px] flex items-center justify-between gap-6">
             <button
               type="button"
               onClick={onBackToSite}
-              className="font-display text-2xl font-bold tracking-tight text-[#1B4332] cursor-pointer"
+              aria-label="HavenNaija — Back to Marketplace"
+              className="inline-flex items-center shrink-0 cursor-pointer"
             >
-              HavenNaija
+              <img
+                src={HAVEN_LOGO_SRC}
+                alt="HavenNaija — Verified Homes, Zero Stress"
+                className="h-12 sm:h-14 w-auto object-contain mix-blend-multiply select-none"
+              />
             </button>
             <button
               type="button"
@@ -504,11 +617,15 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     <div className="min-h-screen bg-[#F7F9F7] flex flex-col">
       {/* Top Admin Header */}
       <header className="sticky top-0 z-30 bg-[#1B4332] text-white">
-        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 h-[72px] flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
-            <span className="font-display text-xl font-bold tracking-tight whitespace-nowrap">
-              HavenNaija
-            </span>
+            <div className="inline-flex items-center bg-[#FFFFFF] rounded-[8px] px-2.5 py-1 shrink-0">
+              <img
+                src={HAVEN_LOGO_SRC}
+                alt="HavenNaija — Verified Homes, Zero Stress"
+                className="h-9 sm:h-10 w-auto object-contain select-none"
+              />
+            </div>
             <span className="text-[#D4AF37] text-xs whitespace-nowrap hidden sm:inline">
               Admin Portal
             </span>
@@ -621,6 +738,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               { id: 'inspections', label: `Inspections (${inspections.length})` },
               { id: 'requests', label: `Property Requests (${requests.length})` },
               { id: 'listings', label: `Listings (${listings.length})` },
+              { id: 'media', label: `Site Media & Team` },
             ] as const
           ).map((tab) => (
             <button
@@ -872,7 +990,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div>
                     <label className="block text-xs text-[#414844] mb-1">District</label>
                     <select
@@ -906,18 +1024,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     >
                       {(['duplex', 'terrace', 'apartment', 'villa', 'penthouse', 'bungalow', 'land'] as const).map((a) => (
                         <option key={a} value={a}>{a}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs text-[#414844] mb-1">Photo Preset</label>
-                    <select
-                      value={imageUrl}
-                      onChange={(e) => setImageUrl(e.target.value)}
-                      className="w-full h-10 px-3 bg-[#F7F9F7] border border-[#C1C8C2] rounded-[8px] text-sm"
-                    >
-                      {PRESET_PHOTOS.map((p) => (
-                        <option key={p.value} value={p.value}>{p.label}</option>
                       ))}
                     </select>
                   </div>
@@ -1083,6 +1189,182 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   />
                 </div>
 
+                {/* Dedicated Property Image Uploader placed right after all form details */}
+                <div className="pt-4 border-t border-[#DDE4DE] space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-medium text-[#1B4332]">Property Image</p>
+                      <p className="text-xs text-[#414844]">
+                        Upload a real photo from your device, paste an image link, or pick a preset.
+                      </p>
+                    </div>
+                    <div className="inline-flex items-center gap-1 p-1 bg-[#EBF3EC] rounded-[8px] w-fit">
+                      {(
+                        [
+                          { id: 'upload', label: 'Upload File' },
+                          { id: 'url', label: 'Image URL' },
+                          { id: 'preset', label: 'Preset Photo' },
+                        ] as const
+                      ).map((mode) => (
+                        <button
+                          key={mode.id}
+                          type="button"
+                          onClick={() => setImageSourceMode(mode.id)}
+                          className={`px-3 py-1.5 text-xs rounded-[6px] transition-colors cursor-pointer whitespace-nowrap ${
+                            imageSourceMode === mode.id
+                              ? 'bg-[#1B4332] text-white'
+                              : 'text-[#202B25] hover:bg-[#DDE4DE]/60'
+                          }`}
+                        >
+                          {mode.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {imageSourceMode === 'upload' && (
+                    <div>
+                      <input
+                        ref={fileInputRef}
+                        id="admin-property-image-upload"
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        onChange={(e) => handlePickImageFile(e.target.files?.[0])}
+                        className="sr-only"
+                      />
+
+                      {localPreviewUrl && selectedFile ? (
+                        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 bg-[#F7F9F7] border border-[#C1C8C2] rounded-[12px] p-3">
+                          <div className="w-full sm:w-44 aspect-[4/3] rounded-[8px] overflow-hidden bg-[#EBF3EC] shrink-0">
+                            <img
+                              src={localPreviewUrl}
+                              alt="Selected property preview"
+                              className="w-full h-full object-cover"
+                            />
+                          </div>
+                          <div className="flex-1 min-w-0 space-y-1.5">
+                            <p className="text-sm font-medium text-[#202B25] truncate">
+                              {selectedFile.name}
+                            </p>
+                            <p className="text-xs text-[#414844] font-mono tabular-nums">
+                              {(selectedFile.size / 1024).toFixed(0)} KB · Ready to upload &amp; optimize on publish
+                            </p>
+                            <div className="flex flex-wrap gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => fileInputRef.current?.click()}
+                                className="px-3 py-1.5 text-xs text-[#1B4332] bg-[#FFFFFF] border border-[#C1C8C2] hover:border-[#1B4332] rounded-[6px] cursor-pointer"
+                              >
+                                Replace Photo
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleClearSelectedFile}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs text-[#BA1A1A] bg-[#FFFFFF] border border-[#C1C8C2] hover:border-[#BA1A1A] rounded-[6px] cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                                <span>Remove</span>
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <label
+                          htmlFor="admin-property-image-upload"
+                          onDragOver={(e) => {
+                            e.preventDefault();
+                            setIsDragging(true);
+                          }}
+                          onDragLeave={() => setIsDragging(false)}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            setIsDragging(false);
+                            handlePickImageFile(e.dataTransfer.files?.[0]);
+                          }}
+                          className={`flex flex-col items-center justify-center text-center border-2 border-dashed rounded-[12px] px-5 py-8 transition-colors cursor-pointer ${
+                            isDragging
+                              ? 'border-[#1B4332] bg-[#EBF3EC]'
+                              : 'border-[#C1C8C2] bg-[#F7F9F7] hover:border-[#1B4332] hover:bg-[#EBF3EC]/45'
+                          }`}
+                        >
+                          <div className="w-11 h-11 rounded-full bg-[#FFFFFF] border border-[#C1C8C2] inline-flex items-center justify-center text-[#1B4332] mb-2.5">
+                            <ImagePlus className="w-5 h-5" />
+                          </div>
+                          <p className="text-sm font-medium text-[#202B25]">
+                            Click to upload property photo or drag and drop
+                          </p>
+                          <p className="text-xs text-[#414844] mt-1">
+                            JPG, PNG, or WebP up to 10 MB · Automatically compressed for fast mobile loading
+                          </p>
+                        </label>
+                      )}
+
+                      {uploadError && (
+                        <p role="alert" className="mt-2 text-xs text-[#BA1A1A]">
+                          {uploadError}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {imageSourceMode === 'url' && (
+                    <div className="space-y-2.5">
+                      <div className="relative">
+                        <Link2 className="w-4 h-4 text-[#717973] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="url"
+                          value={customImageUrl}
+                          onChange={(e) => setCustomImageUrl(e.target.value)}
+                          placeholder="https://example.com/abuja-property-photo.jpg"
+                          className="w-full h-10 pl-9 pr-3 bg-[#F7F9F7] border border-[#C1C8C2] rounded-[8px] text-sm"
+                        />
+                      </div>
+                      {customImageUrl.trim().startsWith('https://') && (
+                        <div className="w-48 aspect-[4/3] rounded-[8px] overflow-hidden border border-[#C1C8C2] bg-[#EBF3EC]">
+                          <img
+                            src={customImageUrl.trim()}
+                            alt="URL preview"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {imageSourceMode === 'preset' && (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      {PRESET_PHOTOS.map((preset) => {
+                        const active = imageUrl === preset.value;
+                        return (
+                          <button
+                            key={preset.value}
+                            type="button"
+                            onClick={() => setImageUrl(preset.value)}
+                            className={`text-left rounded-[10px] overflow-hidden border-2 transition-colors cursor-pointer ${
+                              active
+                                ? 'border-[#1B4332]'
+                                : 'border-[#DDE4DE] hover:border-[#717973]'
+                            }`}
+                          >
+                            <div className="aspect-[4/3] bg-[#EBF3EC] overflow-hidden">
+                              <img
+                                src={preset.value}
+                                alt={preset.label}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                              />
+                            </div>
+                            <p className="text-[11px] text-[#202B25] px-2 py-1.5 truncate bg-[#FFFFFF]">
+                              {preset.label}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
                 <label className="inline-flex items-center gap-2 text-sm text-[#202B25] cursor-pointer">
                   <input
                     type="checkbox"
@@ -1105,7 +1387,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     disabled={savingListing}
                     className="px-6 py-2.5 text-sm font-medium text-white bg-[#1B4332] hover:bg-[#143326] rounded-[8px] cursor-pointer disabled:opacity-60"
                   >
-                    {savingListing ? 'Saving…' : 'Publish Listing'}
+                    {uploadingImage
+                      ? 'Uploading Photo…'
+                      : savingListing
+                      ? 'Publishing…'
+                      : 'Publish Listing'}
                   </button>
                   <button
                     type="button"
@@ -1187,6 +1473,24 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               </div>
             )}
           </section>
+        )}
+
+        {/* TAB 4: Site Media, Music, 3 Core Leaders & Job Done Video Clips */}
+        {activeTab === 'media' && user && (
+          <SiteMediaManager
+            adminUid={user.uid}
+            initialMedia={siteMedia}
+            initialClips={jobClips}
+            onSiteMediaChanged={(next) => {
+              setSiteMedia(next);
+              onSiteMediaChanged(next);
+            }}
+            onJobClipsChanged={(next) => {
+              setJobClips(next);
+              onJobClipsChanged(next);
+            }}
+            onFlashMessage={flashMessage}
+          />
         )}
       </main>
     </div>

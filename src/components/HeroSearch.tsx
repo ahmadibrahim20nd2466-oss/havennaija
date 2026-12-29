@@ -2,6 +2,7 @@ import React from 'react';
 import { Search, ShieldCheck } from 'lucide-react';
 import { DISTRICT_LIST } from '../data/properties';
 import { DistrictName, ListingType } from '../types/property';
+import { HeroMediaType } from '../types/siteMedia';
 import { PropertyArtwork } from './PropertyArtwork';
 
 interface HeroSearchProps {
@@ -15,6 +16,8 @@ interface HeroSearchProps {
   onSearchQueryChange: (value: string) => void;
   onSubmitSearch: () => void;
   verifiedCount: number;
+  heroMediaType?: HeroMediaType;
+  heroMediaUrl?: string;
 }
 
 const MODE_OPTIONS: { value: ListingType | 'all'; label: string }[] = [
@@ -35,15 +38,46 @@ export const HeroSearch: React.FC<HeroSearchProps> = ({
   onSearchQueryChange,
   onSubmitSearch,
   verifiedCount,
+  heroMediaType = 'none',
+  heroMediaUrl = '',
 }) => {
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     onSubmitSearch();
   };
 
+  const hasBackdrop = heroMediaType !== 'none' && Boolean(heroMediaUrl);
+
   return (
-    <section id="top" className="bg-[#FFFFFF] border-b border-[#DDE4DE]">
-      <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-12 lg:pt-14 lg:pb-16">
+    <section id="top" className="relative bg-[#FFFFFF] border-b border-[#DDE4DE] overflow-hidden">
+      {/* Optional admin-uploaded Hero background image or video behind the headline writing */}
+      {hasBackdrop && (
+        <div aria-hidden="true" className="absolute inset-0 pointer-events-none select-none">
+          {heroMediaType === 'video' ? (
+            <video
+              key={heroMediaUrl}
+              src={heroMediaUrl}
+              autoPlay
+              muted
+              loop
+              playsInline
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <img
+              src={heroMediaUrl}
+              alt=""
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover"
+            />
+          )}
+          {/* Crisp light contrast scrim so Forest Green headline stays ultra-legible */}
+          <div className="absolute inset-0 bg-gradient-to-r from-[#FFFFFF]/94 via-[#FFFFFF]/84 to-[#FFFFFF]/60" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#FFFFFF] via-transparent to-[#FFFFFF]/35" />
+        </div>
+      )}
+
+      <div className="relative z-10 max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-12 lg:pt-14 lg:pb-16">
         {/* 2-Column Editorial Hero Split */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
           {/* Left Copy Column */}

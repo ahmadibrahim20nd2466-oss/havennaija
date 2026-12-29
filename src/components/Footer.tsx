@@ -1,4 +1,5 @@
 import React from 'react';
+import { HAVEN_LOGO_SRC } from './SplashScreen';
 
 interface FooterProps {
   onOpenAdmin: () => void;
@@ -10,13 +11,18 @@ export const Footer: React.FC<FooterProps> = ({ onOpenAdmin }) => {
       <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-12 lg:py-14">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-8 pb-10 border-b border-white/15">
           <div className="md:col-span-5">
-            <p className="font-display text-2xl font-bold tracking-tight text-white">
-              HavenNaija
-            </p>
-            <p className="text-sm text-[#CFFBE2] mt-2">
-              Verified Homes, Zero Stress
-            </p>
-            <p className="text-sm text-white/75 mt-3 max-w-sm leading-relaxed">
+            <a
+              href="#top"
+              aria-label="HavenNaija — Verified Homes, Zero Stress"
+              className="inline-flex items-center bg-[#FFFFFF] rounded-[12px] px-4 py-2.5"
+            >
+              <img
+                src={HAVEN_LOGO_SRC}
+                alt="HavenNaija — Verified Homes, Zero Stress"
+                className="h-14 sm:h-16 w-auto object-contain select-none"
+              />
+            </a>
+            <p className="text-sm text-white/75 mt-4 max-w-sm leading-relaxed">
               A trust-first Nigerian real estate marketplace built for transparent pricing, verified titles, and calm Physical Inspections—starting in Abuja (AMAC).
             </p>
           </div>

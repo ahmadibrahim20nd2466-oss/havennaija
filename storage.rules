@@ -1,0 +1,55 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isVerifiedAdmin() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'ahmadibrahim20nd2466@gmail.com';
+    }
+
+    match /listings/{refCode}/{fileName} {
+      allow read: if true;
+      allow write: if isVerifiedAdmin()
+        && request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+      allow delete: if isVerifiedAdmin();
+    }
+
+    match /hero/{fileName} {
+      allow read: if true;
+      allow write: if isVerifiedAdmin()
+        && request.resource.size < 50 * 1024 * 1024
+        && request.resource.contentType.matches('(image/(jpeg|png|webp)|video/(mp4|webm|quicktime))');
+      allow delete: if isVerifiedAdmin();
+    }
+
+    match /music/{fileName} {
+      allow read: if true;
+      allow write: if isVerifiedAdmin()
+        && request.resource.size < 20 * 1024 * 1024
+        && request.resource.contentType.matches('audio/(mpeg|mp3|wav|ogg|mp4|x-m4a|aac)');
+      allow delete: if isVerifiedAdmin();
+    }
+
+    match /leaders/{fileName} {
+      allow read: if true;
+      allow write: if isVerifiedAdmin()
+        && request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+      allow delete: if isVerifiedAdmin();
+    }
+
+    match /jobClips/{fileName} {
+      allow read: if true;
+      allow write: if isVerifiedAdmin()
+        && request.resource.size < 60 * 1024 * 1024
+        && request.resource.contentType.matches('video/(mp4|webm|quicktime)');
+      allow delete: if isVerifiedAdmin();
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

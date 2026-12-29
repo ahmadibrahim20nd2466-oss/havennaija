@@ -307,6 +307,10 @@ export const PROPERTY_LISTINGS: PropertyListing[] = [
     listingType: 'rent',
     propertyType: 'Flat / Apartment',
     archetype: 'apartment',
+    imageUrl: '/src/assets/images/lokogoma_estate_apartment_1798548586731.jpg',
+    galleryImages: [
+      '/src/assets/images/lokogoma_estate_apartment_1798548586731.jpg',
+    ],
     bedrooms: 3,
     bathrooms: 3,
     parking: 2,
@@ -350,6 +354,10 @@ export const PROPERTY_LISTINGS: PropertyListing[] = [
     listingType: 'shortlet',
     propertyType: 'Shortlet Apartment',
     archetype: 'penthouse',
+    imageUrl: '/src/assets/images/lugbe_shortlet_interior_1798548586262.jpg',
+    galleryImages: [
+      '/src/assets/images/lugbe_shortlet_interior_1798548586262.jpg',
+    ],
     bedrooms: 2,
     bathrooms: 2,
     parking: 2,

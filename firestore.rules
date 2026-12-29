@@ -153,6 +153,63 @@ service cloud.firestore {
         && (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
+    function isSafeMediaUrl(url) {
+      return url is string && url.size() <= 500 && (url == '' || url.matches('^(/|https://).*'));
+    }
+
+    function isValidSiteMedia(data) {
+      return data.keys().hasAll([
+          'heroMediaType', 'heroMediaUrl',
+          'musicTitle', 'musicUrl',
+          'leader1Name', 'leader1Role', 'leader1Image',
+          'leader2Name', 'leader2Role', 'leader2Image',
+          'leader3Name', 'leader3Role', 'leader3Image',
+          'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'heroMediaType', 'heroMediaUrl',
+          'musicTitle', 'musicUrl',
+          'leader1Name', 'leader1Role', 'leader1Image',
+          'leader2Name', 'leader2Role', 'leader2Image',
+          'leader3Name', 'leader3Role', 'leader3Image',
+          'updatedBy', 'updatedAt'
+        ])
+        && data.heroMediaType in ['none', 'image', 'video']
+        && isSafeMediaUrl(data.heroMediaUrl)
+        && data.musicTitle is string && data.musicTitle.size() <= 80
+        && isSafeMediaUrl(data.musicUrl)
+        && data.leader1Name is string && data.leader1Name.size() <= 80
+        && data.leader1Role is string && data.leader1Role.size() <= 80
+        && isSafeMediaUrl(data.leader1Image)
+        && data.leader2Name is string && data.leader2Name.size() <= 80
+        && data.leader2Role is string && data.leader2Role.size() <= 80
+        && isSafeMediaUrl(data.leader2Image)
+        && data.leader3Name is string && data.leader3Name.size() <= 80
+        && data.leader3Role is string && data.leader3Role.size() <= 80
+        && isSafeMediaUrl(data.leader3Image)
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidJobClip(data) {
+      return data.keys().hasAll([
+          'title', 'district', 'videoUrl', 'completionNote',
+          'completedDate', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'district', 'videoUrl', 'completionNote',
+          'completedDate', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 120
+        && isValidDistrict(data.district)
+        && data.videoUrl is string && data.videoUrl.size() >= 5 && data.videoUrl.size() <= 500 && data.videoUrl.matches('^(/|https://).*')
+        && data.completionNote is string && data.completionNote.size() <= 300
+        && data.completedDate is string && data.completedDate.size() >= 4 && data.completedDate.size() <= 40
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
@@ -233,6 +290,57 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(requestId) && isAdmin();
+    }
+
+    match /siteConfig/{configId} {
+      allow get: if isValidId(configId);
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidId(configId)
+        && configId == 'media'
+        && isValidSiteMedia(incoming())
+        && isAdmin()
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(configId)
+        && configId == 'media'
+        && isValidSiteMedia(incoming())
+        && isAdmin()
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'heroMediaType', 'heroMediaUrl',
+          'musicTitle', 'musicUrl',
+          'leader1Name', 'leader1Role', 'leader1Image',
+          'leader2Name', 'leader2Role', 'leader2Image',
+          'leader3Name', 'leader3Role', 'leader3Image',
+          'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /jobClips/{clipId} {
+      allow get: if isValidId(clipId);
+      allow list: if true;
+      allow create: if isSignedIn()
+        && isValidId(clipId)
+        && isValidJobClip(incoming())
+        && isAdmin()
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(clipId)
+        && isValidJobClip(incoming())
+        && isAdmin()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'district', 'videoUrl', 'completionNote', 'completedDate', 'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && isValidId(clipId) && isAdmin();
     }
   }
 }

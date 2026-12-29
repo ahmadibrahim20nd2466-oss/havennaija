@@ -1,19 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Heart, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { AdminPortal } from './components/AdminPortal';
+import { CoreLeadersSection } from './components/CoreLeadersSection';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Footer } from './components/Footer';
 import { HeroSearch } from './components/HeroSearch';
+import { JobClipsSection } from './components/JobClipsSection';
 import { Navbar } from './components/Navbar';
 import { NeighborhoodsSection } from './components/NeighborhoodsSection';
 import { PropertyCard } from './components/PropertyCard';
 import { PropertyDrawer } from './components/PropertyDrawer';
 import { RequestFormSection } from './components/RequestFormSection';
+import { SplashScreen } from './components/SplashScreen';
 import { VerificationSection } from './components/VerificationSection';
 import { DISTRICT_LIST, PROPERTY_LISTINGS } from './data/properties';
 import { testFirestoreConnection } from './lib/firebase';
 import {
+  fetchJobClips,
   fetchListingsFromFirestore,
+  fetchSiteMedia,
   submitInspectionToFirestore,
   submitRequestToFirestore,
 } from './lib/firestoreService';
@@ -24,6 +29,7 @@ import {
   PropertyListing,
   PropertyRequest,
 } from './types/property';
+import { DEFAULT_SITE_MEDIA, JobClip, SiteMediaConfig } from './types/siteMedia';
 
 type SortOption = 'featured' | 'price-asc' | 'price-desc' | 'newest';
 
@@ -60,9 +66,22 @@ export default function App() {
   const [bookings, setBookings] = useState<InspectionBooking[]>(() =>
     readStored(STORAGE_BOOKINGS, []),
   );
+  const [siteMedia, setSiteMedia] = useState<SiteMediaConfig>(DEFAULT_SITE_MEDIA);
+  const [jobClips, setJobClips] = useState<JobClip[]>([]);
+  const [isMusicPlaying, setIsMusicPlaying] = useState(false);
+  const [showSplash, setShowSplash] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
 
   const listingsRef = useRef<HTMLElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  // Show branded logo loading screen for 3 seconds on every visit
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setShowSplash(false);
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   // Sync #admin hash routing
   useEffect(() => {
@@ -86,10 +105,57 @@ export default function App() {
       .catch(() => {
         // Keep bundled catalog gracefully if remote catalog is empty/unreachable
       });
+    fetchSiteMedia()
+      .then((cfg) => {
+        if (mounted) setSiteMedia(cfg);
+      })
+      .catch(() => {
+        // Keep defaults gracefully
+      });
+    fetchJobClips()
+      .then((clips) => {
+        if (mounted) setJobClips(clips);
+      })
+      .catch(() => {
+        // Keep empty list gracefully
+      });
     return () => {
       mounted = false;
     };
   }, []);
+
+  // Keep music playback in sync when musicUrl is cleared or changed
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (!siteMedia.musicUrl) {
+      audio.pause();
+      setIsMusicPlaying(false);
+    }
+  }, [siteMedia.musicUrl]);
+
+  const handleToggleMusic = () => {
+    if (!siteMedia.musicUrl) {
+      showToast('Upload a background music track in Admin Portal → Site Media & Team.');
+      return;
+    }
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (isMusicPlaying) {
+      audio.pause();
+      setIsMusicPlaying(false);
+    } else {
+      audio
+        .play()
+        .then(() => {
+          setIsMusicPlaying(true);
+        })
+        .catch(() => {
+          setIsMusicPlaying(false);
+          showToast('Could not play audio track. Check the file format or link.');
+        });
+    }
+  };
 
   useEffect(() => {
     try {
@@ -221,12 +287,23 @@ export default function App() {
 
   return (
     <ErrorBoundary>
+      {showSplash && <SplashScreen />}
+      <audio
+        ref={audioRef}
+        src={siteMedia.musicUrl || undefined}
+        loop
+        preload="none"
+        onPause={() => setIsMusicPlaying(false)}
+        onPlay={() => setIsMusicPlaying(true)}
+      />
       {route === 'admin' ? (
         <AdminPortal
           onBackToSite={backToHome}
           onListingsChanged={(nextListings) => {
             setCatalog(nextListings.length > 0 ? nextListings : PROPERTY_LISTINGS);
           }}
+          onSiteMediaChanged={setSiteMedia}
+          onJobClipsChanged={setJobClips}
         />
       ) : (
         <div className="min-h-screen flex flex-col bg-[#F7F9F7] text-[#202B25]">
@@ -236,6 +313,10 @@ export default function App() {
               setActiveListing(target);
             }}
             onOpenAdmin={openAdmin}
+            hasMusic={Boolean(siteMedia.musicUrl)}
+            isMusicPlaying={isMusicPlaying}
+            musicTitle={siteMedia.musicTitle}
+            onToggleMusic={handleToggleMusic}
           />
 
           <main className="flex-1">
@@ -250,6 +331,8 @@ export default function App() {
               onSearchQueryChange={setSearchQuery}
               onSubmitSearch={scrollToListings}
               verifiedCount={filteredListings.length}
+              heroMediaType={siteMedia.heroMediaType}
+              heroMediaUrl={siteMedia.heroMediaUrl}
             />
 
             {/* Verified Listings Section */}
@@ -413,7 +496,9 @@ export default function App() {
 
             <NeighborhoodsSection onSelectDistrict={handleSelectDistrictFromGuide} />
             <VerificationSection />
+            <JobClipsSection clips={jobClips} onOpenAdmin={openAdmin} />
             <RequestFormSection onSubmitRequest={handleAddRequest} savedRequests={requests} />
+            <CoreLeadersSection leaders={siteMedia.leaders} />
           </main>
 
           <Footer onOpenAdmin={openAdmin} />

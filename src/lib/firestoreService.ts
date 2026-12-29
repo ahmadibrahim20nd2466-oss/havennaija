@@ -11,6 +11,7 @@ import {
   setDoc,
   updateDoc,
 } from 'firebase/firestore';
+import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import {
   DistrictName,
   InspectionBooking,
@@ -19,7 +20,13 @@ import {
   PropertyListing,
   PropertyRequest,
 } from '../types/property';
-import { db, handleFirestoreError, INITIAL_ADMIN_EMAIL, OperationType } from './firebase';
+import {
+  DEFAULT_SITE_MEDIA,
+  HeroMediaType,
+  JobClip,
+  SiteMediaConfig,
+} from '../types/siteMedia';
+import { db, handleFirestoreError, INITIAL_ADMIN_EMAIL, OperationType, storage } from './firebase';
 
 export type InspectionStatus = 'pending' | 'confirmed' | 'completed' | 'cancelled';
 export type RequestStatus = 'new' | 'sourcing' | 'matched' | 'closed';
@@ -141,6 +148,10 @@ export async function fetchListingsFromFirestore(): Promise<PropertyListing[]> {
       };
     });
   } catch (error) {
+    const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+    if (msg.includes('client is offline') || msg.includes('unavailable') || msg.includes('could not reach')) {
+      return [];
+    }
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
@@ -368,6 +379,355 @@ export async function deleteRequestAdmin(id: string): Promise<void> {
   const path = `requests/${id}`;
   try {
     await deleteDoc(doc(db, 'requests', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Property Image Upload (Firebase Storage + client-side compression)
+// -----------------------------------------------------------------------------
+const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const MAX_RAW_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
+
+async function compressImageToJpeg(file: File, maxWidth = 1400, quality = 0.82): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+      const targetWidth = Math.max(1, Math.round(img.width * scale));
+      const targetHeight = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = targetWidth;
+      canvas.height = targetHeight;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        reject(new Error('Could not initialize image processor.'));
+        return;
+      }
+      ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+      canvas.toBlob(
+        (blob) => {
+          if (!blob) {
+            reject(new Error('Could not compress image.'));
+            return;
+          }
+          resolve(blob);
+        },
+        'image/jpeg',
+        quality,
+      );
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('Could not read the selected image file.'));
+    };
+    img.src = objectUrl;
+  });
+}
+
+export async function uploadPropertyImage(
+  file: File,
+  refCode: string,
+  index = 0,
+): Promise<string> {
+  if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+    throw new Error('Please upload a JPG, PNG, or WebP image file.');
+  }
+  if (file.size > MAX_RAW_IMAGE_BYTES) {
+    throw new Error('Each image must be smaller than 10 MB.');
+  }
+
+  const safeRef = sanitizeId(refCode.toLowerCase()) || 'property';
+  const compressed = await compressImageToJpeg(file);
+  const storagePath = `listings/${safeRef}/${Date.now()}_${index}.jpg`;
+  const storageRef = ref(storage, storagePath);
+
+  await uploadBytes(storageRef, compressed, {
+    contentType: 'image/jpeg',
+    cacheControl: 'public,max-age=31536000',
+  });
+
+  const downloadUrl = await getDownloadURL(storageRef);
+  if (downloadUrl.length > 500) {
+    throw new Error('Uploaded image URL exceeded allowed length.');
+  }
+  return downloadUrl;
+}
+
+// -----------------------------------------------------------------------------
+// Site Media (Hero backdrop, Background music, 3 Core Leaders) & Job Clips
+// -----------------------------------------------------------------------------
+export type SiteAssetFolder = 'hero' | 'music' | 'leaders' | 'jobClips';
+
+const ALLOWED_VIDEO_TYPES = new Set(['video/mp4', 'video/webm', 'video/quicktime']);
+const ALLOWED_AUDIO_TYPES = new Set([
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/mp4',
+  'audio/m4a',
+  'audio/x-m4a',
+  'audio/ogg',
+  'audio/aac',
+  'audio/webm',
+]);
+
+function isOfflineOrUnavailableError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return msg.includes('client is offline') || msg.includes('unavailable') || msg.includes('could not reach');
+}
+
+function sanitizeSafeUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('https://') || trimmed.startsWith('/')) {
+    return trimmed.slice(0, 500);
+  }
+  return '';
+}
+
+function inferExtension(file: File, fallback: string): string {
+  const parts = file.name.split('.');
+  if (parts.length > 1) {
+    const ext = parts[parts.length - 1].toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (ext && ext.length <= 5) return ext;
+  }
+  return fallback;
+}
+
+export async function uploadSiteAsset(
+  file: File,
+  folder: SiteAssetFolder,
+  nameHint = 'asset',
+): Promise<string> {
+  const safeHint = sanitizeId(nameHint.toLowerCase()) || folder;
+  let uploadBlob: Blob = file;
+  let contentType = file.type || 'application/octet-stream';
+  let ext = inferExtension(file, 'bin');
+
+  if (folder === 'leaders') {
+    if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+      throw new Error('Please upload a JPG, PNG, or WebP portrait image.');
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      throw new Error('Portrait image must be smaller than 10 MB.');
+    }
+    uploadBlob = await compressImageToJpeg(file, 900, 0.85);
+    contentType = 'image/jpeg';
+    ext = 'jpg';
+  } else if (folder === 'hero') {
+    const isImage = ALLOWED_IMAGE_TYPES.has(file.type);
+    const isVideo = ALLOWED_VIDEO_TYPES.has(file.type);
+    if (!isImage && !isVideo) {
+      throw new Error('Hero background must be JPG, PNG, WebP, MP4, WebM, or MOV.');
+    }
+    if (isImage) {
+      if (file.size > 10 * 1024 * 1024) {
+        throw new Error('Hero image must be smaller than 10 MB.');
+      }
+      uploadBlob = await compressImageToJpeg(file, 1600, 0.82);
+      contentType = 'image/jpeg';
+      ext = 'jpg';
+    } else if (file.size > 50 * 1024 * 1024) {
+      throw new Error('Hero video must be smaller than 50 MB.');
+    }
+  } else if (folder === 'music') {
+    if (!ALLOWED_AUDIO_TYPES.has(file.type) && !/\.(mp3|wav|m4a|ogg|aac)$/i.test(file.name)) {
+      throw new Error('Please upload an MP3, WAV, M4A, OGG, or AAC audio file.');
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      throw new Error('Audio track must be smaller than 20 MB.');
+    }
+    if (!file.type) {
+      contentType = 'audio/mpeg';
+    }
+    ext = inferExtension(file, 'mp3');
+  } else if (folder === 'jobClips') {
+    if (!ALLOWED_VIDEO_TYPES.has(file.type) && !/\.(mp4|webm|mov)$/i.test(file.name)) {
+      throw new Error('Please upload an MP4, WebM, or MOV video clip.');
+    }
+    if (file.size > 60 * 1024 * 1024) {
+      throw new Error('Job-done video clip must be smaller than 60 MB.');
+    }
+    if (!file.type) {
+      contentType = 'video/mp4';
+    }
+    ext = inferExtension(file, 'mp4');
+  }
+
+  const storagePath = `${folder}/${Date.now()}_${safeHint}.${ext}`;
+  const storageRef = ref(storage, storagePath);
+
+  await uploadBytes(storageRef, uploadBlob, {
+    contentType,
+    cacheControl: 'public,max-age=31536000',
+  });
+
+  const downloadUrl = await getDownloadURL(storageRef);
+  if (downloadUrl.length > 500) {
+    throw new Error('Uploaded file URL exceeded allowed length.');
+  }
+  return downloadUrl;
+}
+
+export async function fetchSiteMedia(): Promise<SiteMediaConfig> {
+  const path = 'siteConfig/media';
+  try {
+    const snap = await getDoc(doc(db, 'siteConfig', 'media'));
+    if (!snap.exists()) return DEFAULT_SITE_MEDIA;
+    const d = snap.data();
+    const heroMediaType: HeroMediaType =
+      d.heroMediaType === 'image' || d.heroMediaType === 'video' ? d.heroMediaType : 'none';
+    return {
+      heroMediaType,
+      heroMediaUrl: typeof d.heroMediaUrl === 'string' ? sanitizeSafeUrl(d.heroMediaUrl) : '',
+      musicTitle:
+        typeof d.musicTitle === 'string' && d.musicTitle.trim()
+          ? d.musicTitle.trim().slice(0, 80)
+          : DEFAULT_SITE_MEDIA.musicTitle,
+      musicUrl: typeof d.musicUrl === 'string' ? sanitizeSafeUrl(d.musicUrl) : '',
+      leaders: [
+        {
+          id: 1,
+          name:
+            typeof d.leader1Name === 'string' && d.leader1Name.trim()
+              ? d.leader1Name.trim()
+              : DEFAULT_SITE_MEDIA.leaders[0].name,
+          role:
+            typeof d.leader1Role === 'string' && d.leader1Role.trim()
+              ? d.leader1Role.trim()
+              : DEFAULT_SITE_MEDIA.leaders[0].role,
+          imageUrl: typeof d.leader1Image === 'string' ? sanitizeSafeUrl(d.leader1Image) : '',
+        },
+        {
+          id: 2,
+          name:
+            typeof d.leader2Name === 'string' && d.leader2Name.trim()
+              ? d.leader2Name.trim()
+              : DEFAULT_SITE_MEDIA.leaders[1].name,
+          role:
+            typeof d.leader2Role === 'string' && d.leader2Role.trim()
+              ? d.leader2Role.trim()
+              : DEFAULT_SITE_MEDIA.leaders[1].role,
+          imageUrl: typeof d.leader2Image === 'string' ? sanitizeSafeUrl(d.leader2Image) : '',
+        },
+        {
+          id: 3,
+          name:
+            typeof d.leader3Name === 'string' && d.leader3Name.trim()
+              ? d.leader3Name.trim()
+              : DEFAULT_SITE_MEDIA.leaders[2].name,
+          role:
+            typeof d.leader3Role === 'string' && d.leader3Role.trim()
+              ? d.leader3Role.trim()
+              : DEFAULT_SITE_MEDIA.leaders[2].role,
+          imageUrl: typeof d.leader3Image === 'string' ? sanitizeSafeUrl(d.leader3Image) : '',
+        },
+      ],
+    };
+  } catch (error) {
+    if (isOfflineOrUnavailableError(error)) {
+      return DEFAULT_SITE_MEDIA;
+    }
+    return DEFAULT_SITE_MEDIA;
+  }
+}
+
+export async function saveSiteMedia(config: SiteMediaConfig, adminUid: string): Promise<void> {
+  const path = 'siteConfig/media';
+  const [l1, l2, l3] = config.leaders;
+  const payload = {
+    heroMediaType: config.heroMediaUrl ? config.heroMediaType : 'none',
+    heroMediaUrl: sanitizeSafeUrl(config.heroMediaUrl),
+    musicTitle: clampStr(config.musicTitle || 'HavenNaija Audio', 80),
+    musicUrl: sanitizeSafeUrl(config.musicUrl),
+    leader1Name: clampStr(l1.name, 80),
+    leader1Role: clampStr(l1.role, 80),
+    leader1Image: sanitizeSafeUrl(l1.imageUrl),
+    leader2Name: clampStr(l2.name, 80),
+    leader2Role: clampStr(l2.role, 80),
+    leader2Image: sanitizeSafeUrl(l2.imageUrl),
+    leader3Name: clampStr(l3.name, 80),
+    leader3Role: clampStr(l3.role, 80),
+    leader3Image: sanitizeSafeUrl(l3.imageUrl),
+    updatedBy: adminUid,
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'siteConfig', 'media'), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export interface NewJobClipInput {
+  title: string;
+  district: DistrictName;
+  videoUrl: string;
+  completionNote: string;
+}
+
+export async function fetchJobClips(): Promise<JobClip[]> {
+  const path = 'jobClips';
+  try {
+    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(24));
+    const snap = await getDocs(q);
+    return snap.docs.map((docSnap) => {
+      const d = docSnap.data();
+      return {
+        id: docSnap.id,
+        title: String(d.title || ''),
+        district: (d.district as DistrictName) || 'Wuse II',
+        videoUrl: typeof d.videoUrl === 'string' ? sanitizeSafeUrl(d.videoUrl) : '',
+        completionNote: String(d.completionNote || ''),
+        completedDate: String(d.completedDate || 'Completed'),
+      };
+    });
+  } catch (error) {
+    if (isOfflineOrUnavailableError(error)) {
+      return [];
+    }
+    return [];
+  }
+}
+
+export async function createJobClip(input: NewJobClipInput, adminUid: string): Promise<string> {
+  const docId = `clip-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const path = `jobClips/${docId}`;
+  const safeVideo = sanitizeSafeUrl(input.videoUrl);
+  if (!safeVideo || safeVideo.length < 5) {
+    throw new Error('Please provide a valid https:// video URL or upload a video file.');
+  }
+  const todayLabel = new Date().toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+  try {
+    await setDoc(doc(db, 'jobClips', docId), {
+      title: clampStr(input.title, 120),
+      district: input.district,
+      videoUrl: safeVideo,
+      completionNote: clampStr(input.completionNote, 300),
+      completedDate: clampStr(todayLabel, 40),
+      createdBy: adminUid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return docId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteJobClip(id: string): Promise<void> {
+  const path = `jobClips/${id}`;
+  try {
+    await deleteDoc(doc(db, 'jobClips', id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
