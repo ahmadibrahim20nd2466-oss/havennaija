@@ -88,7 +88,7 @@ service cloud.firestore {
         && data.listingType in ['rent', 'buy', 'shortlet']
         && data.propertyType is string && data.propertyType.size() >= 2 && data.propertyType.size() <= 60
         && data.archetype in ['duplex', 'terrace', 'apartment', 'villa', 'penthouse', 'bungalow', 'land']
-        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500 && (data.imageUrl == '' || data.imageUrl.matches('^(/|https://).*'))))
+        && (!('imageUrl' in data) || isSafeImageUrl(data.imageUrl, 250000))
         && data.bedrooms is number && data.bedrooms >= 0 && data.bedrooms <= 30
         && data.bathrooms is number && data.bathrooms >= 0 && data.bathrooms <= 30
         && data.parking is number && data.parking >= 0 && data.parking <= 50
@@ -157,6 +157,14 @@ service cloud.firestore {
       return url is string && url.size() <= 500 && (url == '' || url.matches('^(/|https://).*'));
     }
 
+    function isSafeImageUrl(url, maxLen) {
+      return isSafeMediaUrl(url)
+        || (url is string
+          && url.size() >= 23
+          && url.size() <= maxLen
+          && (url[0:23] == 'data:image/jpeg;base64,' || url[0:23] == 'data:image/webp;base64,'));
+    }
+
     function isValidSiteMedia(data) {
       return data.keys().hasAll([
           'heroMediaType', 'heroMediaUrl',
@@ -175,18 +183,19 @@ service cloud.firestore {
           'updatedBy', 'updatedAt'
         ])
         && data.heroMediaType in ['none', 'image', 'video']
-        && isSafeMediaUrl(data.heroMediaUrl)
+        && ((data.heroMediaType == 'image' && isSafeImageUrl(data.heroMediaUrl, 250000))
+          || (data.heroMediaType != 'image' && isSafeMediaUrl(data.heroMediaUrl)))
         && data.musicTitle is string && data.musicTitle.size() <= 80
         && isSafeMediaUrl(data.musicUrl)
         && data.leader1Name is string && data.leader1Name.size() <= 80
         && data.leader1Role is string && data.leader1Role.size() <= 80
-        && isSafeMediaUrl(data.leader1Image)
+        && isSafeImageUrl(data.leader1Image, 160000)
         && data.leader2Name is string && data.leader2Name.size() <= 80
         && data.leader2Role is string && data.leader2Role.size() <= 80
-        && isSafeMediaUrl(data.leader2Image)
+        && isSafeImageUrl(data.leader2Image, 160000)
         && data.leader3Name is string && data.leader3Name.size() <= 80
         && data.leader3Role is string && data.leader3Role.size() <= 80
-        && isSafeMediaUrl(data.leader3Image)
+        && isSafeImageUrl(data.leader3Image, 160000)
         && isValidId(data.updatedBy)
         && data.updatedAt is timestamp;
     }

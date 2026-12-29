@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Heart, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { AdminPortal } from './components/AdminPortal';
 import { CoreLeadersSection } from './components/CoreLeadersSection';
@@ -14,7 +14,6 @@ import { RequestFormSection } from './components/RequestFormSection';
 import { SplashScreen } from './components/SplashScreen';
 import { VerificationSection } from './components/VerificationSection';
 import { DISTRICT_LIST, PROPERTY_LISTINGS } from './data/properties';
-import { testFirestoreConnection } from './lib/firebase';
 import {
   fetchJobClips,
   fetchListingsFromFirestore,
@@ -92,35 +91,42 @@ export default function App() {
     return () => window.removeEventListener('hashchange', handleHashChange);
   }, []);
 
-  // Validate Firestore connectivity & hydrate public catalog if published
+  // Hydrate public catalog, site media & job clips; retry automatically when connectivity returns
   useEffect(() => {
-    void testFirestoreConnection();
     let mounted = true;
-    fetchListingsFromFirestore()
-      .then((remoteListings) => {
+
+    const hydrateRemoteData = async () => {
+      try {
+        const remoteListings = await fetchListingsFromFirestore();
         if (mounted && remoteListings.length > 0) {
           setCatalog(remoteListings);
         }
-      })
-      .catch(() => {
+      } catch {
         // Keep bundled catalog gracefully if remote catalog is empty/unreachable
-      });
-    fetchSiteMedia()
-      .then((cfg) => {
+      }
+      try {
+        const cfg = await fetchSiteMedia();
         if (mounted) setSiteMedia(cfg);
-      })
-      .catch(() => {
+      } catch {
         // Keep defaults gracefully
-      });
-    fetchJobClips()
-      .then((clips) => {
+      }
+      try {
+        const clips = await fetchJobClips();
         if (mounted) setJobClips(clips);
-      })
-      .catch(() => {
+      } catch {
         // Keep empty list gracefully
-      });
+      }
+    };
+
+    void hydrateRemoteData();
+
+    const handleOnline = () => {
+      void hydrateRemoteData();
+    };
+    window.addEventListener('online', handleOnline);
     return () => {
       mounted = false;
+      window.removeEventListener('online', handleOnline);
     };
   }, []);
 
@@ -285,6 +291,10 @@ export default function App() {
     searchQuery.trim().length > 0 ||
     showSavedOnly;
 
+  const handleListingsChanged = useCallback((nextListings: PropertyListing[]) => {
+    setCatalog(nextListings.length > 0 ? nextListings : PROPERTY_LISTINGS);
+  }, []);
+
   return (
     <ErrorBoundary>
       {showSplash && <SplashScreen />}
@@ -299,9 +309,7 @@ export default function App() {
       {route === 'admin' ? (
         <AdminPortal
           onBackToSite={backToHome}
-          onListingsChanged={(nextListings) => {
-            setCatalog(nextListings.length > 0 ? nextListings : PROPERTY_LISTINGS);
-          }}
+          onListingsChanged={handleListingsChanged}
           onSiteMediaChanged={setSiteMedia}
           onJobClipsChanged={setJobClips}
         />

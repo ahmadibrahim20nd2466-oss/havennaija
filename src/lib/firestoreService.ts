@@ -148,8 +148,7 @@ export async function fetchListingsFromFirestore(): Promise<PropertyListing[]> {
       };
     });
   } catch (error) {
-    const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
-    if (msg.includes('client is offline') || msg.includes('unavailable') || msg.includes('could not reach')) {
+    if (isOfflineOrUnavailableError(error)) {
       return [];
     }
     handleFirestoreError(error, OperationType.LIST, path);
@@ -194,9 +193,9 @@ export async function createListingInFirestore(input: NewListingInput, adminUid:
     updatedAt: serverTimestamp(),
   };
 
-  const trimmedImg = input.imageUrl?.trim() ?? '';
-  if (trimmedImg && (trimmedImg.startsWith('/') || trimmedImg.startsWith('https://'))) {
-    payload.imageUrl = trimmedImg.slice(0, 500);
+  const trimmedImg = sanitizeSafeImageUrl(input.imageUrl ?? '', 250000);
+  if (trimmedImg) {
+    payload.imageUrl = trimmedImg;
   }
 
   try {
@@ -428,6 +427,97 @@ async function compressImageToJpeg(file: File, maxWidth = 1400, quality = 0.82):
   });
 }
 
+let storageBucketAvailableCache: boolean | null = null;
+
+async function checkStorageBucketAvailable(): Promise<boolean> {
+  if (storageBucketAvailableCache !== null) return storageBucketAvailableCache;
+  const bucket = storage.app.options.storageBucket;
+  if (!bucket) {
+    storageBucketAvailableCache = false;
+    return false;
+  }
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 3000);
+  try {
+    const res = await fetch(
+      `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(bucket)}/o?maxResults=1`,
+      { method: 'GET', signal: controller.signal },
+    );
+    // 200 or 403 means bucket exists; 404 means Firebase Storage is not initialized yet.
+    const exists = res.status !== 404;
+    if (res.status === 404 || res.status === 200 || res.status === 403) {
+      storageBucketAvailableCache = exists;
+    }
+    return exists;
+  } catch {
+    return false;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+async function compressImageToDataUrl(
+  file: File,
+  maxWidth: number,
+  initialQuality: number,
+  maxChars: number,
+): Promise<string> {
+  const objectUrl = URL.createObjectURL(file);
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Could not read the selected image file.'));
+    el.src = objectUrl;
+  }).finally(() => {
+    URL.revokeObjectURL(objectUrl);
+  });
+
+  const widthSteps = [maxWidth, Math.round(maxWidth * 0.8), 640, 480, 360];
+  const qualitySteps = [initialQuality, 0.72, 0.62, 0.52, 0.42];
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Could not initialize image processor.');
+  }
+
+  for (let i = 0; i < widthSteps.length; i++) {
+    const capWidth = widthSteps[i];
+    const scale = img.width > capWidth ? capWidth / img.width : 1;
+    const w = Math.max(1, Math.round(img.width * scale));
+    const h = Math.max(1, Math.round(img.height * scale));
+    canvas.width = w;
+    canvas.height = h;
+    ctx.drawImage(img, 0, 0, w, h);
+
+    for (const q of qualitySteps) {
+      const dataUrl = canvas.toDataURL('image/jpeg', q);
+      if (dataUrl.length <= maxChars) {
+        return dataUrl;
+      }
+    }
+  }
+
+  throw new Error('Image is too complex to optimize. Please choose a smaller JPG or PNG photo.');
+}
+
+function isStorageFallbackError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code).toLowerCase()
+      : '';
+  return (
+    code.includes('bucket-not-found') ||
+    code.includes('unauthorized') ||
+    code.includes('unauthenticated') ||
+    code.includes('unknown') ||
+    code.includes('retry-limit-exceeded') ||
+    msg.includes('storage/') ||
+    msg.includes('not found') ||
+    msg.includes('404')
+  );
+}
+
 export async function uploadPropertyImage(
   file: File,
   refCode: string,
@@ -440,21 +530,32 @@ export async function uploadPropertyImage(
     throw new Error('Each image must be smaller than 10 MB.');
   }
 
-  const safeRef = sanitizeId(refCode.toLowerCase()) || 'property';
-  const compressed = await compressImageToJpeg(file);
-  const storagePath = `listings/${safeRef}/${Date.now()}_${index}.jpg`;
-  const storageRef = ref(storage, storagePath);
+  const bucketReady = await checkStorageBucketAvailable();
+  if (bucketReady) {
+    try {
+      const safeRef = sanitizeId(refCode.toLowerCase()) || 'property';
+      const compressed = await compressImageToJpeg(file);
+      const storagePath = `listings/${safeRef}/${Date.now()}_${index}.jpg`;
+      const storageRef = ref(storage, storagePath);
 
-  await uploadBytes(storageRef, compressed, {
-    contentType: 'image/jpeg',
-    cacheControl: 'public,max-age=31536000',
-  });
+      await uploadBytes(storageRef, compressed, {
+        contentType: 'image/jpeg',
+        cacheControl: 'public,max-age=31536000',
+      });
 
-  const downloadUrl = await getDownloadURL(storageRef);
-  if (downloadUrl.length > 500) {
-    throw new Error('Uploaded image URL exceeded allowed length.');
+      const downloadUrl = await getDownloadURL(storageRef);
+      if (downloadUrl.length <= 500) {
+        return downloadUrl;
+      }
+    } catch (error) {
+      if (!isStorageFallbackError(error)) {
+        throw error;
+      }
+    }
   }
-  return downloadUrl;
+
+  // Seamless fallback: compress image tightly and save straight in Firestore
+  return compressImageToDataUrl(file, 960, 0.78, 240000);
 }
 
 // -----------------------------------------------------------------------------
@@ -477,8 +578,19 @@ const ALLOWED_AUDIO_TYPES = new Set([
 ]);
 
 function isOfflineOrUnavailableError(error: unknown): boolean {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    const code = String((error as { code?: unknown }).code).toLowerCase();
+    if (code === 'unavailable' || code === 'deadline-exceeded') {
+      return true;
+    }
+  }
   const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
-  return msg.includes('client is offline') || msg.includes('unavailable') || msg.includes('could not reach');
+  return (
+    msg.includes('client is offline') ||
+    msg.includes('unavailable') ||
+    msg.includes('could not reach') ||
+    msg.includes('operation could not be completed')
+  );
 }
 
 function sanitizeSafeUrl(raw: string): string {
@@ -486,6 +598,22 @@ function sanitizeSafeUrl(raw: string): string {
   if (!trimmed) return '';
   if (trimmed.startsWith('https://') || trimmed.startsWith('/')) {
     return trimmed.slice(0, 500);
+  }
+  return '';
+}
+
+function sanitizeSafeImageUrl(raw: string, maxLen: number): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('https://') || trimmed.startsWith('/')) {
+    return trimmed.slice(0, 500);
+  }
+  if (
+    trimmed.length >= 23 &&
+    trimmed.length <= maxLen &&
+    (trimmed.startsWith('data:image/jpeg;base64,') || trimmed.startsWith('data:image/webp;base64,'))
+  ) {
+    return trimmed;
   }
   return '';
 }
@@ -508,6 +636,8 @@ export async function uploadSiteAsset(
   let uploadBlob: Blob = file;
   let contentType = file.type || 'application/octet-stream';
   let ext = inferExtension(file, 'bin');
+  const isImageAsset =
+    folder === 'leaders' || (folder === 'hero' && ALLOWED_IMAGE_TYPES.has(file.type));
 
   if (folder === 'leaders') {
     if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
@@ -559,19 +689,39 @@ export async function uploadSiteAsset(
     ext = inferExtension(file, 'mp4');
   }
 
-  const storagePath = `${folder}/${Date.now()}_${safeHint}.${ext}`;
-  const storageRef = ref(storage, storagePath);
+  const bucketReady = await checkStorageBucketAvailable();
+  if (bucketReady) {
+    try {
+      const storagePath = `${folder}/${Date.now()}_${safeHint}.${ext}`;
+      const storageRef = ref(storage, storagePath);
 
-  await uploadBytes(storageRef, uploadBlob, {
-    contentType,
-    cacheControl: 'public,max-age=31536000',
-  });
+      await uploadBytes(storageRef, uploadBlob, {
+        contentType,
+        cacheControl: 'public,max-age=31536000',
+      });
 
-  const downloadUrl = await getDownloadURL(storageRef);
-  if (downloadUrl.length > 500) {
-    throw new Error('Uploaded file URL exceeded allowed length.');
+      const downloadUrl = await getDownloadURL(storageRef);
+      if (downloadUrl.length <= 500) {
+        return downloadUrl;
+      }
+    } catch (error) {
+      if (!isImageAsset || !isStorageFallbackError(error)) {
+        throw error;
+      }
+    }
   }
-  return downloadUrl;
+
+  // Seamless fallback for images when Firebase Storage isn't enabled yet:
+  // compress tightly to JPEG data URL and save directly inside Firestore!
+  if (isImageAsset) {
+    const maxChars = folder === 'leaders' ? 155000 : 240000;
+    const maxWidth = folder === 'leaders' ? 640 : 1200;
+    return compressImageToDataUrl(file, maxWidth, 0.78, maxChars);
+  }
+
+  throw new Error(
+    'Firebase Storage is not enabled on this project yet. Open Firebase Console → Build → Storage → Get Started (and paste storage.rules) to upload video/audio files, or paste a direct https:// link.',
+  );
 }
 
 export async function fetchSiteMedia(): Promise<SiteMediaConfig> {
@@ -582,9 +732,15 @@ export async function fetchSiteMedia(): Promise<SiteMediaConfig> {
     const d = snap.data();
     const heroMediaType: HeroMediaType =
       d.heroMediaType === 'image' || d.heroMediaType === 'video' ? d.heroMediaType : 'none';
+    const heroUrl =
+      typeof d.heroMediaUrl === 'string'
+        ? heroMediaType === 'image'
+          ? sanitizeSafeImageUrl(d.heroMediaUrl, 250000)
+          : sanitizeSafeUrl(d.heroMediaUrl)
+        : '';
     return {
-      heroMediaType,
-      heroMediaUrl: typeof d.heroMediaUrl === 'string' ? sanitizeSafeUrl(d.heroMediaUrl) : '',
+      heroMediaType: heroUrl ? heroMediaType : 'none',
+      heroMediaUrl: heroUrl,
       musicTitle:
         typeof d.musicTitle === 'string' && d.musicTitle.trim()
           ? d.musicTitle.trim().slice(0, 80)
@@ -601,7 +757,8 @@ export async function fetchSiteMedia(): Promise<SiteMediaConfig> {
             typeof d.leader1Role === 'string' && d.leader1Role.trim()
               ? d.leader1Role.trim()
               : DEFAULT_SITE_MEDIA.leaders[0].role,
-          imageUrl: typeof d.leader1Image === 'string' ? sanitizeSafeUrl(d.leader1Image) : '',
+          imageUrl:
+            typeof d.leader1Image === 'string' ? sanitizeSafeImageUrl(d.leader1Image, 160000) : '',
         },
         {
           id: 2,
@@ -613,7 +770,8 @@ export async function fetchSiteMedia(): Promise<SiteMediaConfig> {
             typeof d.leader2Role === 'string' && d.leader2Role.trim()
               ? d.leader2Role.trim()
               : DEFAULT_SITE_MEDIA.leaders[1].role,
-          imageUrl: typeof d.leader2Image === 'string' ? sanitizeSafeUrl(d.leader2Image) : '',
+          imageUrl:
+            typeof d.leader2Image === 'string' ? sanitizeSafeImageUrl(d.leader2Image, 160000) : '',
         },
         {
           id: 3,
@@ -625,7 +783,8 @@ export async function fetchSiteMedia(): Promise<SiteMediaConfig> {
             typeof d.leader3Role === 'string' && d.leader3Role.trim()
               ? d.leader3Role.trim()
               : DEFAULT_SITE_MEDIA.leaders[2].role,
-          imageUrl: typeof d.leader3Image === 'string' ? sanitizeSafeUrl(d.leader3Image) : '',
+          imageUrl:
+            typeof d.leader3Image === 'string' ? sanitizeSafeImageUrl(d.leader3Image, 160000) : '',
         },
       ],
     };
@@ -640,20 +799,29 @@ export async function fetchSiteMedia(): Promise<SiteMediaConfig> {
 export async function saveSiteMedia(config: SiteMediaConfig, adminUid: string): Promise<void> {
   const path = 'siteConfig/media';
   const [l1, l2, l3] = config.leaders;
+  const resolvedHeroType: HeroMediaType = config.heroMediaUrl
+    ? config.heroMediaType === 'video'
+      ? 'video'
+      : 'image'
+    : 'none';
+  const heroUrl =
+    resolvedHeroType === 'image'
+      ? sanitizeSafeImageUrl(config.heroMediaUrl, 250000)
+      : sanitizeSafeUrl(config.heroMediaUrl);
   const payload = {
-    heroMediaType: config.heroMediaUrl ? config.heroMediaType : 'none',
-    heroMediaUrl: sanitizeSafeUrl(config.heroMediaUrl),
+    heroMediaType: heroUrl ? resolvedHeroType : 'none',
+    heroMediaUrl: heroUrl,
     musicTitle: clampStr(config.musicTitle || 'HavenNaija Audio', 80),
     musicUrl: sanitizeSafeUrl(config.musicUrl),
     leader1Name: clampStr(l1.name, 80),
     leader1Role: clampStr(l1.role, 80),
-    leader1Image: sanitizeSafeUrl(l1.imageUrl),
+    leader1Image: sanitizeSafeImageUrl(l1.imageUrl, 160000),
     leader2Name: clampStr(l2.name, 80),
     leader2Role: clampStr(l2.role, 80),
-    leader2Image: sanitizeSafeUrl(l2.imageUrl),
+    leader2Image: sanitizeSafeImageUrl(l2.imageUrl, 160000),
     leader3Name: clampStr(l3.name, 80),
     leader3Role: clampStr(l3.role, 80),
-    leader3Image: sanitizeSafeUrl(l3.imageUrl),
+    leader3Image: sanitizeSafeImageUrl(l3.imageUrl, 160000),
     updatedBy: adminUid,
     updatedAt: serverTimestamp(),
   };

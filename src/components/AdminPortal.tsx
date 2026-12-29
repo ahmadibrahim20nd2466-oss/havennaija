@@ -212,8 +212,18 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     return unsubscribe;
   }, []);
 
+  const onListingsChangedRef = useRef(onListingsChanged);
+  const onSiteMediaChangedRef = useRef(onSiteMediaChanged);
+  const onJobClipsChangedRef = useRef(onJobClipsChanged);
+  onListingsChangedRef.current = onListingsChanged;
+  onSiteMediaChangedRef.current = onSiteMediaChanged;
+  onJobClipsChangedRef.current = onJobClipsChanged;
+
+  const isFetchingAdminRef = useRef(false);
+
   const loadAdminData = useCallback(async () => {
-    if (!isAdmin) return;
+    if (!isAdmin || isFetchingAdminRef.current) return;
+    isFetchingAdminRef.current = true;
     setLoadingData(true);
     setDataError('');
     try {
@@ -229,10 +239,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       setListings(propList);
       setSiteMedia(mediaCfg);
       setJobClips(clipList);
-      onSiteMediaChanged(mediaCfg);
-      onJobClipsChanged(clipList);
+      onSiteMediaChangedRef.current(mediaCfg);
+      onJobClipsChangedRef.current(clipList);
       if (propList.length > 0) {
-        onListingsChanged(propList);
+        onListingsChangedRef.current(propList);
       }
     } catch (err) {
       setDataError(
@@ -241,9 +251,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           : 'Failed to load admin data.',
       );
     } finally {
+      isFetchingAdminRef.current = false;
       setLoadingData(false);
     }
-  }, [isAdmin, onListingsChanged, onSiteMediaChanged, onJobClipsChanged]);
+  }, [isAdmin]);
 
   useEffect(() => {
     if (authReady && isAdmin) {

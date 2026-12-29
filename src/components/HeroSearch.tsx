@@ -71,9 +71,9 @@ export const HeroSearch: React.FC<HeroSearchProps> = ({
               className="w-full h-full object-cover"
             />
           )}
-          {/* Crisp light contrast scrim so Forest Green headline stays ultra-legible */}
-          <div className="absolute inset-0 bg-gradient-to-r from-[#FFFFFF]/94 via-[#FFFFFF]/84 to-[#FFFFFF]/60" />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#FFFFFF] via-transparent to-[#FFFFFF]/35" />
+          {/* Crisp light contrast scrim so Forest Green headline stays legible while media shows clearly */}
+          <div className="absolute inset-0 bg-gradient-to-r from-[#FFFFFF]/92 via-[#FFFFFF]/75 to-[#FFFFFF]/30" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#FFFFFF] via-transparent to-[#FFFFFF]/25" />
         </div>
       )}
 

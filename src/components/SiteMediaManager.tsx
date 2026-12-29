@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
   Clapperboard,
   Image as ImageIcon,
@@ -36,6 +37,34 @@ interface SiteMediaManagerProps {
   onFlashMessage: (msg: string) => void;
 }
 
+const PRESET_HERO_PHOTOS = [
+  { label: 'Maitama Villa', value: '/assets/aistudio/image_1_1e5fbb14.png' },
+  { label: 'Wuse II Salon', value: '/assets/aistudio/image_2_5bf6901b.png' },
+  { label: 'Gwarinpa Duplex', value: '/assets/aistudio/image_3_883bbac0.png' },
+  { label: 'Guzape Pool Villa', value: '/assets/aistudio/image_4_5e8e94a1.png' },
+  { label: 'Jabi Apartment', value: '/assets/aistudio/image_5_7c0b3097.png' },
+  { label: 'Katampe Plot', value: '/assets/aistudio/image_6_d05b39dc.png' },
+];
+
+function isInlineImageDataUrl(url: string): boolean {
+  const clean = url.trim();
+  return clean.startsWith('data:image/jpeg;base64,') || clean.startsWith('data:image/webp;base64,');
+}
+
+function isAllowedImageValue(url: string): boolean {
+  const clean = url.trim();
+  return !clean || clean.startsWith('https://') || clean.startsWith('/') || isInlineImageDataUrl(clean);
+}
+
+function detectMediaTypeFromUrl(url: string, currentType: HeroMediaType): HeroMediaType {
+  const clean = url.trim().toLowerCase();
+  if (!clean) return 'none';
+  if (isInlineImageDataUrl(clean)) return 'image';
+  if (/\.(mp4|webm|mov|m4v)(\?|#|$)/.test(clean)) return 'video';
+  if (/\.(jpe?g|png|webp|avif|gif)(\?|#|$)/.test(clean)) return 'image';
+  return currentType === 'none' ? 'image' : currentType;
+}
+
 export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
   adminUid,
   initialMedia,
@@ -51,6 +80,21 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
   const [leaders, setLeaders] = useState<[CoreLeader, CoreLeader, CoreLeader]>(initialMedia.leaders);
   const [clips, setClips] = useState<JobClip[]>(initialClips);
 
+  // Instant local blob previews (shown immediately before/during/even if Storage upload fails)
+  const [heroLocalPreview, setHeroLocalPreview] = useState<string>('');
+  const [heroLocalType, setHeroLocalType] = useState<'image' | 'video'>('image');
+  const [musicLocalPreview, setMusicLocalPreview] = useState<string>('');
+  const [leaderLocalPreviews, setLeaderLocalPreviews] = useState<[string, string, string]>(['', '', '']);
+  const [clipLocalPreview, setClipLocalPreview] = useState<string>('');
+
+  // Load error tracking so broken external URLs explain why instead of showing blank
+  const [heroPreviewError, setHeroPreviewError] = useState(false);
+  const [leaderPreviewErrors, setLeaderPreviewErrors] = useState<[boolean, boolean, boolean]>([
+    false,
+    false,
+    false,
+  ]);
+
   const [uploadingSlot, setUploadingSlot] = useState<string | null>(null);
   const [savingMedia, setSavingMedia] = useState(false);
   const [mediaError, setMediaError] = useState('');
@@ -65,12 +109,28 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
   const [savingClip, setSavingClip] = useState(false);
   const [clipError, setClipError] = useState('');
 
+  // Track created blob URLs for cleanup on unmount
+  const createdUrlsRef = useRef<string[]>([]);
+  const registerObjectUrl = (file: File): string => {
+    const url = URL.createObjectURL(file);
+    createdUrlsRef.current.push(url);
+    return url;
+  };
+  useEffect(() => {
+    const urls = createdUrlsRef.current;
+    return () => {
+      urls.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, []);
+
   useEffect(() => {
     setHeroMediaType(initialMedia.heroMediaType);
     setHeroMediaUrl(initialMedia.heroMediaUrl);
     setMusicTitle(initialMedia.musicTitle);
     setMusicUrl(initialMedia.musicUrl);
     setLeaders(initialMedia.leaders);
+    setHeroPreviewError(false);
+    setLeaderPreviewErrors([false, false, false]);
   }, [initialMedia]);
 
   useEffect(() => {
@@ -80,21 +140,36 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
   const formatUploadError = (err: unknown, fallback: string): string => {
     const msg = err instanceof Error ? err.message : '';
     if (msg && !msg.includes('storage/')) return msg;
-    return `${fallback} Check Firebase Storage rules in your console, or paste a direct https:// link.`;
+    return `${fallback} Check Firebase Storage rules in Firebase Console → Storage → Rules (paste storage.rules), or paste a direct https:// image/video link.`;
+  };
+
+  const setLeaderPreviewError = (idx: 0 | 1 | 2, hasError: boolean) => {
+    setLeaderPreviewErrors((prev) => {
+      if (prev[idx] === hasError) return prev;
+      const copy: [boolean, boolean, boolean] = [...prev];
+      copy[idx] = hasError;
+      return copy;
+    });
   };
 
   const handleHeroFileUpload = async (file: File | undefined) => {
     if (!file) return;
     setMediaError('');
+    setHeroPreviewError(false);
+    const detectedType: HeroMediaType = file.type.startsWith('video/') ? 'video' : 'image';
+    const localUrl = registerObjectUrl(file);
+    setHeroLocalType(detectedType === 'video' ? 'video' : 'image');
+    setHeroLocalPreview(localUrl);
+    setHeroMediaType(detectedType);
+
     setUploadingSlot('hero');
     try {
-      const detectedType: HeroMediaType = file.type.startsWith('video/') ? 'video' : 'image';
-      const url = await uploadSiteAsset(file, 'hero', 'hero-backdrop');
-      setHeroMediaType(detectedType);
-      setHeroMediaUrl(url);
+      const remoteUrl = await uploadSiteAsset(file, 'hero', 'hero-backdrop');
+      setHeroMediaUrl(remoteUrl);
+      setHeroLocalPreview('');
       onFlashMessage(`Hero ${detectedType} uploaded. Click "Save Site Media & Team" to publish.`);
     } catch (err) {
-      setMediaError(formatUploadError(err, 'Hero media upload could not complete.'));
+      setMediaError(formatUploadError(err, 'Preview shown locally, but cloud upload could not complete.'));
     } finally {
       setUploadingSlot(null);
     }
@@ -103,17 +178,21 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
   const handleMusicFileUpload = async (file: File | undefined) => {
     if (!file) return;
     setMediaError('');
+    const localUrl = registerObjectUrl(file);
+    setMusicLocalPreview(localUrl);
+    if (!musicTitle.trim() || musicTitle === 'HavenNaija Lounge Audio') {
+      const cleanTitle = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 60);
+      if (cleanTitle) setMusicTitle(cleanTitle);
+    }
+
     setUploadingSlot('music');
     try {
-      const url = await uploadSiteAsset(file, 'music', 'site-music');
-      setMusicUrl(url);
-      if (!musicTitle.trim() || musicTitle === 'HavenNaija Lounge Audio') {
-        const cleanTitle = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 60);
-        if (cleanTitle) setMusicTitle(cleanTitle);
-      }
+      const remoteUrl = await uploadSiteAsset(file, 'music', 'site-music');
+      setMusicUrl(remoteUrl);
+      setMusicLocalPreview('');
       onFlashMessage('Audio track uploaded. Click "Save Site Media & Team" to publish.');
     } catch (err) {
-      setMediaError(formatUploadError(err, 'Music upload could not complete.'));
+      setMediaError(formatUploadError(err, 'Preview loaded locally, but cloud music upload could not complete.'));
     } finally {
       setUploadingSlot(null);
     }
@@ -122,21 +201,34 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
   const handleLeaderPhotoUpload = async (leaderIndex: 0 | 1 | 2, file: File | undefined) => {
     if (!file) return;
     setMediaError('');
+    setLeaderPreviewError(leaderIndex, false);
+    const localUrl = registerObjectUrl(file);
+    setLeaderLocalPreviews((prev) => {
+      const copy: [string, string, string] = [...prev];
+      copy[leaderIndex] = localUrl;
+      return copy;
+    });
+
     setUploadingSlot(`leader-${leaderIndex + 1}`);
     try {
-      const url = await uploadSiteAsset(file, 'leaders', `leader-${leaderIndex + 1}`);
+      const remoteUrl = await uploadSiteAsset(file, 'leaders', `leader-${leaderIndex + 1}`);
       setLeaders((prev) => {
         const copy: [CoreLeader, CoreLeader, CoreLeader] = [
           { ...prev[0] },
           { ...prev[1] },
           { ...prev[2] },
         ];
-        copy[leaderIndex].imageUrl = url;
+        copy[leaderIndex].imageUrl = remoteUrl;
+        return copy;
+      });
+      setLeaderLocalPreviews((prev) => {
+        const copy: [string, string, string] = [...prev];
+        copy[leaderIndex] = '';
         return copy;
       });
       onFlashMessage(`Leader ${leaderIndex + 1} portrait uploaded. Click Save to publish.`);
     } catch (err) {
-      setMediaError(formatUploadError(err, 'Leader portrait upload could not complete.'));
+      setMediaError(formatUploadError(err, `Leader ${leaderIndex + 1} preview shown locally, but cloud upload could not complete.`));
     } finally {
       setUploadingSlot(null);
     }
@@ -147,6 +239,15 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
     field: 'name' | 'role' | 'imageUrl',
     value: string,
   ) => {
+    if (field === 'imageUrl') {
+      setLeaderPreviewError(leaderIndex, false);
+      setLeaderLocalPreviews((prev) => {
+        if (!prev[leaderIndex]) return prev;
+        const copy: [string, string, string] = [...prev];
+        copy[leaderIndex] = '';
+        return copy;
+      });
+    }
     setLeaders((prev) => {
       const copy: [CoreLeader, CoreLeader, CoreLeader] = [
         { ...prev[0] },
@@ -163,8 +264,12 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
     setMediaSavedNote('');
 
     const trimmedHero = heroMediaUrl.trim();
-    if (trimmedHero && !trimmedHero.startsWith('https://') && !trimmedHero.startsWith('/')) {
-      setMediaError('Hero media URL must start with https://.');
+    if (!isAllowedImageValue(trimmedHero)) {
+      setMediaError('Hero media URL must start with https:// or be an uploaded image.');
+      return;
+    }
+    if (isInlineImageDataUrl(trimmedHero) && heroMediaType === 'video') {
+      setMediaError('Uploaded image data cannot be saved as a video backdrop.');
       return;
     }
     const trimmedMusic = musicUrl.trim();
@@ -174,14 +279,18 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
     }
     for (let i = 0; i < 3; i++) {
       const img = leaders[i].imageUrl.trim();
-      if (img && !img.startsWith('https://') && !img.startsWith('/')) {
-        setMediaError(`Core Leader ${i + 1} portrait URL must start with https://.`);
+      if (!isAllowedImageValue(img)) {
+        setMediaError(`Core Leader ${i + 1} portrait must be an uploaded photo or https:// URL.`);
         return;
       }
     }
 
+    const resolvedHeroType = trimmedHero
+      ? detectMediaTypeFromUrl(trimmedHero, heroMediaType)
+      : 'none';
+
     const nextConfig: SiteMediaConfig = {
-      heroMediaType: trimmedHero ? (heroMediaType === 'none' ? 'image' : heroMediaType) : 'none',
+      heroMediaType: resolvedHeroType,
       heroMediaUrl: trimmedHero,
       musicTitle: musicTitle.trim() || 'HavenNaija Lounge Audio',
       musicUrl: trimmedMusic,
@@ -195,6 +304,7 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
     setSavingMedia(true);
     try {
       await saveSiteMedia(nextConfig, adminUid);
+      setHeroMediaType(resolvedHeroType);
       onSiteMediaChanged(nextConfig);
       setMediaSavedNote('Published live to homepage.');
       onFlashMessage('Site media and 3 Core Leaders updated live.');
@@ -264,6 +374,7 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
       setClipNote('');
       setClipVideoUrl('');
       setClipFile(null);
+      setClipLocalPreview('');
       onFlashMessage('Job done video clip published to homepage.');
     } catch {
       setClipError('Could not save job done video clip. Please try again.');
@@ -285,6 +396,14 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
     }
   };
 
+  const activeHeroPreviewSrc = heroLocalPreview || heroMediaUrl.trim();
+  const activeHeroPreviewType: HeroMediaType = heroLocalPreview
+    ? heroLocalType
+    : activeHeroPreviewSrc
+    ? detectMediaTypeFromUrl(activeHeroPreviewSrc, heroMediaType)
+    : 'none';
+  const activeMusicPreviewSrc = musicLocalPreview || musicUrl.trim();
+
   return (
     <div className="space-y-8">
       {/* 1. Hero Background Media */}
@@ -299,12 +418,14 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
               Appears behind &ldquo;Verified Abuja homes, with every naira disclosed upfront.&rdquo; with a clean light veil so the headline remains sharp.
             </p>
           </div>
-          {heroMediaUrl && (
+          {(heroMediaUrl || heroLocalPreview) && (
             <button
               type="button"
               onClick={() => {
                 setHeroMediaUrl('');
+                setHeroLocalPreview('');
                 setHeroMediaType('none');
+                setHeroPreviewError(false);
               }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs text-[#BA1A1A] border border-[#C1C8C2] hover:border-[#BA1A1A] rounded-[8px] cursor-pointer whitespace-nowrap self-start sm:self-auto"
             >
@@ -325,7 +446,10 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
             <button
               key={opt.id}
               type="button"
-              onClick={() => setHeroMediaType(opt.id)}
+              onClick={() => {
+                setHeroMediaType(opt.id);
+                setHeroPreviewError(false);
+              }}
               className={`px-3.5 py-2 text-xs rounded-[8px] border cursor-pointer transition-colors ${
                 heroMediaType === opt.id
                   ? 'bg-[#1B4332] text-white border-[#1B4332]'
@@ -337,7 +461,7 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
           ))}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-start">
           <div className="space-y-3">
             <label className="flex items-center justify-center gap-2 h-11 px-4 text-sm font-medium text-[#1B4332] bg-[#EBF3EC] border border-[#1B4332]/30 hover:bg-[#DDE4DE] rounded-[8px] cursor-pointer transition-colors">
               <Upload className="w-4 h-4" />
@@ -361,50 +485,109 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
               <Link2 className="w-4 h-4 text-[#717973] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="url"
-                value={heroMediaUrl}
+                value={isInlineImageDataUrl(heroMediaUrl) ? '' : heroMediaUrl}
                 onChange={(e) => {
                   const val = e.target.value;
                   setHeroMediaUrl(val);
-                  if (val.trim() && heroMediaType === 'none') {
-                    setHeroMediaType(/\.(mp4|webm|mov)(\?|$)/i.test(val) ? 'video' : 'image');
+                  setHeroLocalPreview('');
+                  setHeroPreviewError(false);
+                  if (val.trim()) {
+                    setHeroMediaType(detectMediaTypeFromUrl(val, heroMediaType));
                   }
                 }}
-                placeholder="Or paste direct https:// image or video URL..."
+                placeholder={
+                  isInlineImageDataUrl(heroMediaUrl)
+                    ? 'Uploaded photo ready (click Save Site Media & Team)'
+                    : 'Or paste direct https:// image or video URL...'
+                }
                 className="w-full h-10 pl-9 pr-3 bg-[#F7F9F7] border border-[#C1C8C2] rounded-[8px] text-sm"
               />
+            </div>
+
+            {/* Quick Abuja photo presets for instant hero selection */}
+            <div className="space-y-1.5 pt-1">
+              <p className="text-[11px] text-[#414844]">Or pick one of your Abuja photos:</p>
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                {PRESET_HERO_PHOTOS.map((preset) => {
+                  const active = heroMediaUrl === preset.value && !heroLocalPreview;
+                  return (
+                    <button
+                      key={preset.value}
+                      type="button"
+                      title={preset.label}
+                      onClick={() => {
+                        setHeroLocalPreview('');
+                        setHeroMediaType('image');
+                        setHeroMediaUrl(preset.value);
+                        setHeroPreviewError(false);
+                      }}
+                      className={`aspect-[4/3] rounded-[6px] overflow-hidden border-2 cursor-pointer transition-colors ${
+                        active ? 'border-[#1B4332]' : 'border-[#DDE4DE] hover:border-[#717973]'
+                      }`}
+                    >
+                      <img
+                        src={preset.value}
+                        alt={preset.label}
+                        className="w-full h-full object-cover"
+                      />
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
           {/* Live Headline Contrast Preview */}
-          <div className="relative rounded-[12px] overflow-hidden border border-[#C1C8C2] h-40 bg-[#FFFFFF] flex items-center px-5">
-            {heroMediaType !== 'none' && heroMediaUrl && (
-              <div className="absolute inset-0 pointer-events-none">
-                {heroMediaType === 'video' ? (
-                  <video
-                    src={heroMediaUrl}
-                    autoPlay
-                    muted
-                    loop
-                    playsInline
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <img
-                    src={heroMediaUrl}
-                    alt="Hero backdrop preview"
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                )}
-                <div className="absolute inset-0 bg-gradient-to-r from-[#FFFFFF]/94 via-[#FFFFFF]/84 to-[#FFFFFF]/55" />
-              </div>
-            )}
-            <div className="relative z-10 max-w-xs">
-              <p className="text-[11px] text-[#414844]">Abuja AMAC · Preview</p>
-              <p className="font-display text-xl font-bold text-[#1B4332] leading-tight mt-0.5">
-                Verified Abuja homes, with every naira disclosed upfront.
-              </p>
+          <div className="space-y-2">
+            <div className="relative rounded-[12px] overflow-hidden border border-[#C1C8C2] h-48 bg-[#FFFFFF] flex items-center px-5">
+              {activeHeroPreviewType !== 'none' && activeHeroPreviewSrc && !heroPreviewError && (
+                <div className="absolute inset-0 pointer-events-none">
+                  {activeHeroPreviewType === 'video' ? (
+                    <video
+                      key={activeHeroPreviewSrc}
+                      src={activeHeroPreviewSrc}
+                      autoPlay
+                      muted
+                      loop
+                      playsInline
+                      onError={() => setHeroPreviewError(true)}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <img
+                      key={activeHeroPreviewSrc}
+                      src={activeHeroPreviewSrc}
+                      alt="Hero backdrop preview"
+                      referrerPolicy="no-referrer"
+                      onError={() => setHeroPreviewError(true)}
+                      className="w-full h-full object-cover"
+                    />
+                  )}
+                  <div className="absolute inset-0 bg-gradient-to-r from-[#FFFFFF]/90 via-[#FFFFFF]/70 to-[#FFFFFF]/22" />
+                </div>
+              )}
+
+              {heroPreviewError ? (
+                <div className="relative z-10 flex items-start gap-2.5 text-xs text-[#BA1A1A] bg-[#FFDAD6]/80 px-3.5 py-2.5 rounded-[8px]">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    Could not load preview from this link. Make sure it is a direct image/video file URL (ending in .jpg, .png, .webp, .mp4) or upload a file directly.
+                  </span>
+                </div>
+              ) : (
+                <div className="relative z-10 max-w-[260px]">
+                  <p className="text-[11px] text-[#414844]">Abuja AMAC · Preview</p>
+                  <p className="font-display text-xl font-bold text-[#1B4332] leading-tight mt-0.5">
+                    Verified Abuja homes, with every naira disclosed upfront.
+                  </p>
+                </div>
+              )}
             </div>
+            {heroLocalPreview && (
+              <p className="text-[11px] text-[#735C00]">
+                Showing local preview{uploadingSlot === 'hero' ? ' while uploading…' : ' (cloud upload not completed yet)'}.
+              </p>
+            )}
           </div>
         </div>
       </section>
@@ -421,10 +604,13 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
               Powers the small booming equalizer button at the top of the menu bar so visitors can play or pause your soundtrack.
             </p>
           </div>
-          {musicUrl && (
+          {(musicUrl || musicLocalPreview) && (
             <button
               type="button"
-              onClick={() => setMusicUrl('')}
+              onClick={() => {
+                setMusicUrl('');
+                setMusicLocalPreview('');
+              }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs text-[#BA1A1A] border border-[#C1C8C2] hover:border-[#BA1A1A] rounded-[8px] cursor-pointer whitespace-nowrap self-start sm:self-auto"
             >
               <X className="w-3.5 h-3.5" />
@@ -469,7 +655,10 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
               <input
                 type="url"
                 value={musicUrl}
-                onChange={(e) => setMusicUrl(e.target.value)}
+                onChange={(e) => {
+                  setMusicUrl(e.target.value);
+                  setMusicLocalPreview('');
+                }}
                 placeholder="Or paste direct https:// MP3 / audio link..."
                 className="w-full h-10 pl-9 pr-3 bg-[#F7F9F7] border border-[#C1C8C2] rounded-[8px] text-sm"
               />
@@ -478,8 +667,15 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
 
           <div className="bg-[#F7F9F7] border border-[#DDE4DE] rounded-[12px] p-4 flex flex-col justify-center gap-2">
             <p className="text-xs font-medium text-[#1B4332]">Preview track</p>
-            {musicUrl ? (
-              <audio src={musicUrl} controls className="w-full" />
+            {activeMusicPreviewSrc ? (
+              <>
+                <audio key={activeMusicPreviewSrc} src={activeMusicPreviewSrc} controls className="w-full" />
+                {musicLocalPreview && (
+                  <p className="text-[11px] text-[#735C00]">
+                    Local audio preview{uploadingSlot === 'music' ? ' while uploading…' : ' (cloud upload not completed yet)'}.
+                  </p>
+                )}
+              </>
             ) : (
               <p className="text-xs text-[#717973] leading-relaxed">
                 No audio track uploaded yet. Upload an MP3/WAV/M4A file (under 20 MB) or paste an HTTPS audio link, then save below.
@@ -505,6 +701,10 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
           {leaders.map((leader, idx) => {
             const leaderIdx = idx as 0 | 1 | 2;
             const slotId = `leader-${idx + 1}`;
+            const localPreview = leaderLocalPreviews[leaderIdx];
+            const previewSrc = localPreview || leader.imageUrl.trim();
+            const hasLoadError = leaderPreviewErrors[leaderIdx];
+
             return (
               <div
                 key={leader.id}
@@ -514,10 +714,13 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
                   <span className="font-mono text-xs text-[#1B4332] font-medium">
                     Leader 0{idx + 1}
                   </span>
-                  {leader.imageUrl && (
+                  {(leader.imageUrl || localPreview) && (
                     <button
                       type="button"
-                      onClick={() => updateLeaderField(leaderIdx, 'imageUrl', '')}
+                      onClick={() => {
+                        updateLeaderField(leaderIdx, 'imageUrl', '');
+                        setLeaderPreviewError(leaderIdx, false);
+                      }}
                       className="text-xs text-[#BA1A1A] hover:underline cursor-pointer"
                     >
                       Clear Photo
@@ -525,14 +728,23 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
                   )}
                 </div>
 
-                <div className="aspect-[4/3] rounded-[10px] overflow-hidden bg-[#EBF3EC] border border-[#DDE4DE] flex items-center justify-center">
-                  {leader.imageUrl ? (
+                <div className="aspect-[4/3] rounded-[10px] overflow-hidden bg-[#EBF3EC] border border-[#DDE4DE] flex items-center justify-center relative">
+                  {previewSrc && !hasLoadError ? (
                     <img
-                      src={leader.imageUrl}
+                      key={previewSrc}
+                      src={previewSrc}
                       alt={leader.name}
                       referrerPolicy="no-referrer"
+                      onError={() => setLeaderPreviewError(leaderIdx, true)}
                       className="w-full h-full object-cover object-top"
                     />
+                  ) : hasLoadError ? (
+                    <div className="text-center text-[#BA1A1A] px-3 space-y-1">
+                      <AlertCircle className="w-6 h-6 mx-auto" />
+                      <p className="text-[11px] leading-snug">
+                        Image link failed to load. Use a direct JPG/PNG/WebP URL or upload a photo.
+                      </p>
+                    </div>
                   ) : (
                     <div className="text-center text-[#414844] px-3">
                       <UserRound className="w-8 h-8 mx-auto text-[#1B4332]/60 mb-1" />
@@ -540,6 +752,12 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
                     </div>
                   )}
                 </div>
+
+                {localPreview && (
+                  <p className="text-[11px] text-[#735C00]">
+                    Local preview{uploadingSlot === slotId ? ' while uploading…' : ' (cloud upload not completed yet)'}.
+                  </p>
+                )}
 
                 <label className="flex items-center justify-center gap-1.5 h-9 px-3 text-xs font-medium text-[#1B4332] bg-[#FFFFFF] border border-[#1B4332]/40 hover:bg-[#EBF3EC] rounded-[8px] cursor-pointer transition-colors">
                   <Upload className="w-3.5 h-3.5" />
@@ -557,9 +775,13 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
 
                 <input
                   type="url"
-                  value={leader.imageUrl}
+                  value={isInlineImageDataUrl(leader.imageUrl) ? '' : leader.imageUrl}
                   onChange={(e) => updateLeaderField(leaderIdx, 'imageUrl', e.target.value)}
-                  placeholder="Or https:// portrait URL"
+                  placeholder={
+                    isInlineImageDataUrl(leader.imageUrl)
+                      ? 'Uploaded portrait ready (click Save)'
+                      : 'Or https:// portrait URL'
+                  }
                   className="w-full h-9 px-3 bg-[#FFFFFF] border border-[#C1C8C2] rounded-[8px] text-xs"
                 />
 
@@ -676,7 +898,12 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
                 onChange={(e) => {
                   const f = e.target.files?.[0] ?? null;
                   setClipFile(f);
-                  if (f) setClipVideoUrl('');
+                  if (f) {
+                    setClipVideoUrl('');
+                    setClipLocalPreview(registerObjectUrl(f));
+                  } else {
+                    setClipLocalPreview('');
+                  }
                 }}
               />
             </label>
@@ -688,13 +915,29 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
                 value={clipVideoUrl}
                 onChange={(e) => {
                   setClipVideoUrl(e.target.value);
-                  if (e.target.value) setClipFile(null);
+                  if (e.target.value) {
+                    setClipFile(null);
+                    setClipLocalPreview('');
+                  }
                 }}
                 placeholder="Or paste direct https:// MP4 video URL..."
                 className="w-full h-11 pl-9 pr-3 bg-[#FFFFFF] border border-[#C1C8C2] rounded-[8px] text-sm"
               />
             </div>
           </div>
+
+          {(clipLocalPreview || clipVideoUrl.trim().startsWith('https://')) && (
+            <div className="max-w-sm rounded-[10px] overflow-hidden border border-[#C1C8C2] bg-[#143326]">
+              <video
+                key={clipLocalPreview || clipVideoUrl.trim()}
+                src={clipLocalPreview || clipVideoUrl.trim()}
+                controls
+                playsInline
+                preload="metadata"
+                className="w-full aspect-[16/10] object-cover"
+              />
+            </div>
+          )}
 
           {clipError && (
             <p role="alert" className="text-xs text-[#BA1A1A] bg-[#FFDAD6]/60 px-3 py-2 rounded-[8px]">
