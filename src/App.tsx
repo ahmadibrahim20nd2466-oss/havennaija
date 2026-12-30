@@ -70,12 +70,21 @@ export default function App() {
   const [resolvedMusicSrc, setResolvedMusicSrc] = useState('');
   const [jobClips, setJobClips] = useState<JobClip[]>([]);
   const [isMusicPlaying, setIsMusicPlaying] = useState(false);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const [soundUnlocked, setSoundUnlocked] = useState(false);
   const [showSplash, setShowSplash] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
 
   const listingsRef = useRef<HTMLElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const userPausedMusicRef = useRef(false);
+  const hasStartedAudiblyRef = useRef(false);
+  const soundUnlockedRef = useRef(false);
+  const showSplashRef = useRef(true);
+
+  useEffect(() => {
+    showSplashRef.current = showSplash;
+  }, [showSplash]);
 
   // Show branded logo loading screen for 3 seconds on every visit
   useEffect(() => {
@@ -165,33 +174,69 @@ export default function App() {
     };
   }, [siteMedia.musicUrl]);
 
-  // Pre-buffer audio immediately during the 3-second splash so it is decoded and ready at t=3000ms
+  // Pre-buffer audio immediately during the 3-second splash without triggering redundant reloads
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
     if (!resolvedMusicSrc) {
       audio.pause();
       setIsMusicPlaying(false);
+      setAutoplayBlocked(false);
+      hasStartedAudiblyRef.current = false;
       return;
     }
     audio.volume = 0.5;
     audio.preload = 'auto';
-    audio.load();
+    if (audio.readyState === 0) {
+      audio.load();
+    }
   }, [resolvedMusicSrc]);
 
-  // Start background music immediately when the dashboard appears (right as the 3-second splash ends)
-  useEffect(() => {
+  // Allow any user tap/click/key during the 3s splash to unlock the browser audio element early
+  // so unmuted music starts the exact millisecond the dashboard appears.
+  const handleUnlockAudioEarly = useCallback(() => {
+    if (soundUnlockedRef.current) return;
     const audio = audioRef.current;
     if (!audio || !resolvedMusicSrc) return;
-    if (showSplash) {
-      // Keep unmuted sound silent until the dashboard is revealed; muted pre-play keeps decoding hot.
-      return;
+    soundUnlockedRef.current = true;
+    setSoundUnlocked(true);
+    if (showSplashRef.current) {
+      // Prime the element silently inside this user gesture, then pause at 0 so it launches cleanly at t=3000ms.
+      audio.muted = true;
+      const p = audio.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          if (audioRef.current && showSplashRef.current) {
+            audioRef.current.pause();
+            audioRef.current.currentTime = 0;
+            audioRef.current.muted = false;
+          }
+        }).catch(() => {
+          soundUnlockedRef.current = false;
+          setSoundUnlocked(false);
+        });
+      }
     }
+  }, [resolvedMusicSrc]);
+
+  // Start background music automatically & immediately when the dashboard appears (right as the 3s splash ends)
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio || !resolvedMusicSrc || showSplash) return;
 
     let removed = false;
+    let cancelled = false;
+
     const syncPlayingState = () => {
       const el = audioRef.current;
-      setIsMusicPlaying(Boolean(el && !el.paused && !el.muted));
+      const audible = Boolean(el && !el.paused && !el.muted);
+      setIsMusicPlaying(audible);
+      if (audible) {
+        hasStartedAudiblyRef.current = true;
+        soundUnlockedRef.current = true;
+        setSoundUnlocked(true);
+        setAutoplayBlocked(false);
+      }
     };
 
     const cleanupUnlockListeners = () => {
@@ -201,24 +246,43 @@ export default function App() {
       window.removeEventListener('click', tryUnmuteOnInteraction, true);
       window.removeEventListener('touchstart', tryUnmuteOnInteraction, true);
       window.removeEventListener('keydown', tryUnmuteOnInteraction, true);
+      elRemoveCanPlay();
     };
 
-    const attemptUnmutedPlay = () => {
+    const handleCanPlay = () => {
+      if (cancelled || userPausedMusicRef.current || hasStartedAudiblyRef.current) return;
+      attemptUnmutedPlay(false);
+    };
+
+    const elRemoveCanPlay = () => {
+      audio.removeEventListener('canplay', handleCanPlay);
+      audio.removeEventListener('loadeddata', handleCanPlay);
+    };
+
+    const attemptUnmutedPlay = (fromUserGesture: boolean) => {
       const el = audioRef.current;
-      if (userPausedMusicRef.current || !el) return;
+      if (cancelled || userPausedMusicRef.current || !el) return;
+      if (!hasStartedAudiblyRef.current && el.currentTime > 0 && el.muted) {
+        el.currentTime = 0;
+      }
       el.muted = false;
       el.volume = 0.5;
       const playPromise = el.play();
       if (playPromise && typeof playPromise.then === 'function') {
         playPromise
           .then(() => {
+            if (cancelled) return;
             syncPlayingState();
             cleanupUnlockListeners();
           })
-          .catch(() => {
-            // Browser blocked unmuted autoplay before first gesture: keep muted buffer running hot
-            // and unmute instantaneously on the visitor's first interaction anywhere on the page.
-            if (!userPausedMusicRef.current && audioRef.current) {
+          .catch((err) => {
+            if (cancelled) return;
+            const errName = err && typeof err === 'object' && 'name' in err ? String(err.name) : '';
+            if (errName === 'NotAllowedError' || !fromUserGesture) {
+              setAutoplayBlocked(true);
+            }
+            // Keep muted buffer warm if browser only blocks unmuted autoplay
+            if (!userPausedMusicRef.current && audioRef.current && errName === 'NotAllowedError') {
               audioRef.current.muted = true;
               const mutedPromise = audioRef.current.play();
               if (mutedPromise && typeof mutedPromise.catch === 'function') {
@@ -241,16 +305,23 @@ export default function App() {
       if (target && typeof target.closest === 'function' && target.closest('[data-music-toggle="true"]')) {
         return;
       }
-      attemptUnmutedPlay();
+      attemptUnmutedPlay(true);
     }
 
-    attemptUnmutedPlay();
+    audio.addEventListener('canplay', handleCanPlay);
+    audio.addEventListener('loadeddata', handleCanPlay);
+
+    // Fire immediately on dashboard display
+    attemptUnmutedPlay(soundUnlockedRef.current);
+
+    // Stay armed for the first gesture in case the browser strictly blocks unmuted autoplay on a fresh load
     window.addEventListener('pointerdown', tryUnmuteOnInteraction, { capture: true, passive: true });
     window.addEventListener('click', tryUnmuteOnInteraction, { capture: true, passive: true });
     window.addEventListener('touchstart', tryUnmuteOnInteraction, { capture: true, passive: true });
     window.addEventListener('keydown', tryUnmuteOnInteraction, { capture: true, passive: true });
 
     return () => {
+      cancelled = true;
       cleanupUnlockListeners();
     };
   }, [resolvedMusicSrc, showSplash]);
@@ -273,11 +344,18 @@ export default function App() {
       setIsMusicPlaying(false);
     } else {
       userPausedMusicRef.current = false;
+      soundUnlockedRef.current = true;
+      setSoundUnlocked(true);
+      setAutoplayBlocked(false);
+      if (!hasStartedAudiblyRef.current && audio.currentTime > 0 && audio.muted) {
+        audio.currentTime = 0;
+      }
       audio.muted = false;
       audio.volume = 0.5;
       audio
         .play()
         .then(() => {
+          hasStartedAudiblyRef.current = true;
           setIsMusicPlaying(true);
         })
         .catch(() => {
@@ -421,7 +499,13 @@ export default function App() {
 
   return (
     <ErrorBoundary>
-      {showSplash && <SplashScreen />}
+      {showSplash && (
+        <SplashScreen
+          hasMusic={Boolean(resolvedMusicSrc || siteMedia.musicUrl)}
+          soundUnlocked={soundUnlocked}
+          onUnlockAudio={handleUnlockAudioEarly}
+        />
+      )}
       <audio
         ref={audioRef}
         src={resolvedMusicSrc || undefined}
@@ -650,6 +734,23 @@ export default function App() {
             onClose={() => setActiveListing(null)}
             onConfirmBooking={handleConfirmBooking}
           />
+
+          {/* Clean prompt shown only when browser policy blocks unmuted autoplay before first gesture */}
+          {!showSplash && resolvedMusicSrc && autoplayBlocked && !isMusicPlaying && !userPausedMusicRef.current && (
+            <button
+              type="button"
+              data-music-toggle="true"
+              onClick={handleToggleMusic}
+              className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2.5 bg-[#1B4332] hover:bg-[#143326] text-white border border-[#D4AF37]/60 text-xs sm:text-sm font-medium px-4 py-2.5 rounded-[10px] shadow-[var(--shadow-card-hover)] transition-colors cursor-pointer animate-reveal"
+            >
+              <span className="inline-flex items-end gap-[2px] h-3.5" aria-hidden="true">
+                <span className="w-[2.5px] h-full bg-[#D4AF37] rounded-[1px] eq-bar eq-bar-playing-1" />
+                <span className="w-[2.5px] h-full bg-[#D4AF37] rounded-[1px] eq-bar eq-bar-playing-2" />
+                <span className="w-[2.5px] h-full bg-[#D4AF37] rounded-[1px] eq-bar eq-bar-playing-3" />
+              </span>
+              <span>Turn on music</span>
+            </button>
+          )}
 
           {/* Non-blocking subtle confirmation toast */}
           {notice && (

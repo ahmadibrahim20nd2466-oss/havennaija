@@ -61,51 +61,62 @@ export const HeroSearch: React.FC<HeroSearchProps> = ({
               muted
               loop
               playsInline
-              className="w-full h-full object-cover"
+              className="w-full h-full object-cover object-center"
             />
           ) : (
             <img
               src={heroMediaUrl}
               alt=""
               referrerPolicy="no-referrer"
-              className="w-full h-full object-cover"
+              className="w-full h-full object-cover object-[center_22%]"
             />
           )}
-          {/* Crisp light contrast scrim so Forest Green headline stays legible while media shows clearly */}
-          <div className="absolute inset-0 bg-gradient-to-r from-[#FFFFFF]/92 via-[#FFFFFF]/75 to-[#FFFFFF]/30" />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#FFFFFF] via-transparent to-[#FFFFFF]/25" />
+          {/* Top and bottom contrast scrims protect headline and lower row while keeping the center wide open */}
+          <div className="absolute inset-0 bg-gradient-to-b from-[#FFFFFF]/88 via-[#FFFFFF]/12 to-[#FFFFFF]/15" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#FFFFFF] via-[#FFFFFF]/25 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#FFFFFF]/55 via-transparent to-transparent" />
         </div>
       )}
 
-      <div className="relative z-10 max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-12 lg:pt-14 lg:pb-16">
-        {/* 2-Column Editorial Hero Split */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
-          {/* Left Copy Column */}
-          <div className="lg:col-span-7 flex flex-col justify-center">
-            <p className="text-sm text-[#414844] mb-4 tracking-[0.01em]">
-              Abuja AMAC <span aria-hidden="true" className="mx-2 text-[#C1C8C2]">·</span> Verified Homes, Zero Stress
-            </p>
+      <div
+        className={`relative z-10 max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 flex flex-col justify-between ${
+          hasBackdrop
+            ? 'pt-5 pb-6 sm:pt-6 sm:pb-7 lg:pt-7 lg:pb-8 min-h-[430px] sm:min-h-[500px] lg:min-h-[560px]'
+            : 'pt-7 pb-8 lg:pt-10 lg:pb-10'
+        }`}
+      >
+        {/* Upper Copy Block — positioned higher up with tighter spacing to leave center image unobstructed */}
+        <div className="max-w-2xl">
+          <p className="text-xs sm:text-[13px] text-[#202B25] mb-1.5 tracking-[0.01em] font-medium">
+            Abuja AMAC <span aria-hidden="true" className="mx-1.5 text-[#717973]">·</span> Verified Homes, Zero Stress
+          </p>
 
-            <h1 className="font-display font-bold text-[#1B4332] text-[34px] leading-[42px] sm:text-[44px] sm:leading-[52px] lg:text-[52px] lg:leading-[60px] tracking-[-0.02em] max-w-2xl">
-              Verified Abuja homes, with every naira disclosed upfront.
-            </h1>
+          <h1 className="font-display font-bold text-[#1B4332] text-[26px] leading-[32px] sm:text-[34px] sm:leading-[40px] lg:text-[42px] lg:leading-[48px] tracking-[-0.02em] text-balance">
+            Verified Abuja homes, with every naira disclosed upfront.
+          </h1>
 
-            <p className="mt-5 text-base sm:text-[17px] leading-[26px] text-[#414844] max-w-[60ch]">
-              Every property passes our title deed search and on-site inspection before you see it.
-              Compare full Total Package costs—Agency, Legal, Caution, and Service Charge—and book
-              a Physical Inspection directly on WhatsApp.
-            </p>
+          <p className="mt-2.5 text-xs sm:text-sm leading-[20px] sm:leading-[22px] text-[#202B25]/90 max-w-[54ch]">
+            Every property passes our title deed search and on-site inspection before you see it.
+            Compare full Total Package costs and book a Physical Inspection directly on WhatsApp.
+          </p>
+        </div>
 
-            {/* Primary Search Card resting directly in Hero */}
-            <form
-              onSubmit={handleFormSubmit}
-              className="mt-8 bg-[#F7F9F7] border border-[#C1C8C2] rounded-[16px] p-4 sm:p-5"
-            >
-              {/* Segmented Listing Mode Tabs */}
+        {/* Open breathing room keeping the center of the hero photo/video clear */}
+        <div className={hasBackdrop ? 'flex-1 min-h-[84px] sm:min-h-[140px] lg:min-h-[190px]' : 'h-6 sm:h-8'} />
+
+        {/* Same-Line Compact Row: Property Search Widget (left) + Featured Property Card (right) */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
+          {/* Compact Property Search Widget */}
+          <form
+            onSubmit={handleFormSubmit}
+            className="lg:col-span-8 bg-[#FFFFFF]/95 backdrop-blur-sm border border-[#C1C8C2] rounded-[12px] p-2.5 sm:p-3 flex flex-col justify-between"
+          >
+            {/* Filter Tabs & Inline Count on one compact row */}
+            <div className="flex items-center justify-between gap-2 mb-2">
               <div
                 role="tablist"
                 aria-label="Listing category"
-                className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#EBF3EC] rounded-[10px] mb-4"
+                className="inline-flex items-center gap-0.5 p-0.5 bg-[#EBF3EC] rounded-[8px] overflow-x-auto"
               >
                 {MODE_OPTIONS.map((opt) => {
                   const active = listingType === opt.value;
@@ -116,7 +127,7 @@ export const HeroSearch: React.FC<HeroSearchProps> = ({
                       role="tab"
                       aria-selected={active}
                       onClick={() => onListingTypeChange(opt.value)}
-                      className={`px-3.5 py-2 text-xs sm:text-sm rounded-[8px] transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
+                      className={`px-2.5 py-1 text-[11px] sm:text-xs font-medium rounded-[6px] transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
                         active
                           ? 'bg-[#1B4332] text-white'
                           : 'text-[#202B25] hover:bg-[#DDE4DE]/60'
@@ -128,26 +139,33 @@ export const HeroSearch: React.FC<HeroSearchProps> = ({
                 })}
               </div>
 
-              {/* Filter Fields */}
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                <div className="sm:col-span-5">
-                  <label htmlFor="hero-search" className="sr-only">
-                    Search street, estate, or reference ID
-                  </label>
-                  <div className="relative">
-                    <Search className="w-4 h-4 text-[#717973] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      id="hero-search"
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => onSearchQueryChange(e.target.value)}
-                      placeholder="Street, estate, or ref ID..."
-                      className="w-full h-11 pl-10 pr-3.5 bg-[#FFFFFF] border border-[#C1C8C2] rounded-[12px] text-sm text-[#202B25] placeholder:text-[#717973] focus:border-[#1B4332] transition-colors"
-                    />
-                  </div>
-                </div>
+              <p className="hidden sm:block text-[11px] text-[#414844] whitespace-nowrap shrink-0">
+                <span className="font-mono font-semibold text-[#1B4332] tabular-nums">{verifiedCount}</span>{' '}
+                verified listings
+              </p>
+            </div>
 
-                <div className="sm:col-span-4">
+            {/* Compact Single-Line Search Inputs + Submit Button */}
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+              <div className="sm:col-span-4">
+                <label htmlFor="hero-search" className="sr-only">
+                  Search street, estate, or reference ID
+                </label>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-[#717973] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="hero-search"
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => onSearchQueryChange(e.target.value)}
+                    placeholder="Street, estate, or ref ID..."
+                    className="w-full h-9 pl-8 pr-2.5 bg-[#F7F9F7] border border-[#C1C8C2] rounded-[8px] text-xs text-[#202B25] placeholder:text-[#717973] focus:bg-[#FFFFFF] focus:border-[#1B4332] focus:outline-none transition-colors"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 sm:contents">
+                <div className="sm:col-span-3">
                   <label htmlFor="hero-district" className="sr-only">
                     Abuja District
                   </label>
@@ -155,9 +173,9 @@ export const HeroSearch: React.FC<HeroSearchProps> = ({
                     id="hero-district"
                     value={selectedDistrict}
                     onChange={(e) => onDistrictChange(e.target.value as DistrictName | 'all')}
-                    className="w-full h-11 px-3.5 bg-[#FFFFFF] border border-[#C1C8C2] rounded-[12px] text-sm text-[#202B25] focus:border-[#1B4332] transition-colors cursor-pointer"
+                    className="w-full h-9 px-2.5 bg-[#F7F9F7] border border-[#C1C8C2] rounded-[8px] text-xs text-[#202B25] focus:bg-[#FFFFFF] focus:border-[#1B4332] focus:outline-none transition-colors cursor-pointer"
                   >
-                    <option value="all">All AMAC Districts</option>
+                    <option value="all">All Districts</option>
                     {DISTRICT_LIST.map((d) => (
                       <option key={d} value={d}>
                         {d}
@@ -166,7 +184,7 @@ export const HeroSearch: React.FC<HeroSearchProps> = ({
                   </select>
                 </div>
 
-                <div className="sm:col-span-3">
+                <div className="sm:col-span-2">
                   <label htmlFor="hero-beds" className="sr-only">
                     Minimum Bedrooms
                   </label>
@@ -174,7 +192,7 @@ export const HeroSearch: React.FC<HeroSearchProps> = ({
                     id="hero-beds"
                     value={minBeds}
                     onChange={(e) => onMinBedsChange(Number(e.target.value))}
-                    className="w-full h-11 px-3.5 bg-[#FFFFFF] border border-[#C1C8C2] rounded-[12px] text-sm text-[#202B25] focus:border-[#1B4332] transition-colors cursor-pointer"
+                    className="w-full h-9 px-2 bg-[#F7F9F7] border border-[#C1C8C2] rounded-[8px] text-xs text-[#202B25] focus:bg-[#FFFFFF] focus:border-[#1B4332] focus:outline-none transition-colors cursor-pointer"
                   >
                     <option value={0}>Any Beds</option>
                     <option value={2}>2+ Beds</option>
@@ -185,91 +203,85 @@ export const HeroSearch: React.FC<HeroSearchProps> = ({
                 </div>
               </div>
 
-              <div className="mt-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <p className="text-xs text-[#414844]">
-                  Showing <span className="font-mono font-medium text-[#1B4332] tabular-nums">{verifiedCount}</span> verified Abuja listings ready for Physical Inspection.
-                </p>
-                <button
-                  type="submit"
-                  className="inline-flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-medium text-white bg-[#1B4332] hover:bg-[#143326] rounded-[8px] transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  Search Properties
-                </button>
-              </div>
-            </form>
-          </div>
+              <button
+                type="submit"
+                className="sm:col-span-3 h-9 inline-flex items-center justify-center px-3.5 text-xs font-medium text-white bg-[#1B4332] hover:bg-[#143326] rounded-[8px] transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Search Properties
+              </button>
+            </div>
 
-          {/* Right Architectural Showcase Column */}
-          <div className="lg:col-span-5 flex flex-col">
-            <div className="relative flex-1 min-h-[280px] rounded-[16px] overflow-hidden border border-[#C1C8C2] bg-[#EBF3EC] flex flex-col">
-              <div className="flex-1 min-h-[260px]">
-                <PropertyArtwork
-                  archetype="villa"
-                  variant="sand"
-                  imageUrl="/assets/aistudio/image_1_1e5fbb14.png"
-                  altText="Diplomatic 5-bedroom detached villa in Maitama, Abuja"
-                  district="Maitama"
-                  refCode="HN-ABJ-0418"
-                  className="w-full h-full object-cover"
-                />
-              </div>
+            <p className="sm:hidden text-[11px] text-[#414844] mt-1.5">
+              Showing <span className="font-mono font-semibold text-[#1B4332] tabular-nums">{verifiedCount}</span> verified Abuja listings.
+            </p>
+          </form>
 
-              {/* Clean bottom architectural caption panel */}
-              <div className="bg-[#FFFFFF] border-t border-[#DDE4DE] px-5 py-4 flex items-start justify-between gap-4">
-                <div>
-                  <div className="flex items-center gap-1.5 text-xs text-[#0E3727] mb-1">
-                    <ShieldCheck className="w-3.5 h-3.5 text-[#1B4332]" />
-                    <span>Featured Verified Mandate</span>
-                  </div>
-                  <p className="font-display text-lg font-semibold text-[#202B25] leading-snug">
-                    Maitama &amp; Wuse II Collection
-                  </p>
-                  <p className="text-xs text-[#414844] mt-0.5">
-                    C of O checked · On-site utility &amp; access road audit
-                  </p>
-                </div>
-                <div className="text-right shrink-0">
-                  <p className="text-xs text-[#414844]">From</p>
-                  <p className="font-mono text-sm font-semibold text-[#1B4332] tabular-nums">
-                    ₦1.8M / yr
-                  </p>
-                </div>
+          {/* Compact Featured Property Card — flush same horizontal height */}
+          <div className="lg:col-span-4 bg-[#FFFFFF]/95 backdrop-blur-sm border border-[#C1C8C2] rounded-[12px] p-2 sm:p-2.5 flex items-center gap-3 min-w-0">
+            <div className="w-[84px] sm:w-[96px] self-stretch min-h-[70px] rounded-[8px] overflow-hidden bg-[#EBF3EC] shrink-0">
+              <PropertyArtwork
+                archetype="villa"
+                variant="sand"
+                imageUrl="/assets/aistudio/image_1_1e5fbb14.png"
+                altText="Diplomatic 5-bedroom detached villa in Maitama, Abuja"
+                district="Maitama"
+                refCode="HN-ABJ-0418"
+                className="w-full h-full object-cover"
+              />
+            </div>
+
+            <div className="min-w-0 flex-1 flex flex-col justify-center">
+              <div className="flex items-center gap-1 text-[11px] text-[#0E3727] font-medium">
+                <ShieldCheck className="w-3 h-3 text-[#1B4332] shrink-0" />
+                <span className="truncate">Featured Mandate</span>
+              </div>
+              <p className="font-display text-[15px] font-semibold text-[#202B25] leading-snug truncate mt-0.5">
+                Maitama &amp; Wuse II
+              </p>
+              <p className="text-[11px] text-[#414844] truncate">
+                C of O checked · Audited
+              </p>
+              <div className="mt-1 flex items-baseline gap-1.5">
+                <span className="text-[11px] text-[#717973]">From</span>
+                <span className="font-mono text-xs font-semibold text-[#1B4332] tabular-nums whitespace-nowrap">
+                  ₦1.8M / yr
+                </span>
               </div>
             </div>
           </div>
         </div>
 
-        {/* Full-Width Proof Strip below Hero Split */}
-        <div className="mt-10 pt-8 border-t border-[#DDE4DE] grid grid-cols-2 lg:grid-cols-4 gap-6">
+        {/* Compact Full-Width Proof Strip below Hero Row */}
+        <div className="mt-4 pt-3.5 border-t border-[#DDE4DE]/90 grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-6">
           <div>
-            <p className="font-mono text-2xl sm:text-[26px] font-semibold text-[#1B4332] tabular-nums">
+            <p className="font-mono text-lg sm:text-xl font-semibold text-[#1B4332] tabular-nums leading-tight">
               100%
             </p>
-            <p className="text-sm text-[#414844] mt-1">
+            <p className="text-xs text-[#414844] mt-0.5">
               Title &amp; physical inspection before listing
             </p>
           </div>
           <div>
-            <p className="font-mono text-2xl sm:text-[26px] font-semibold text-[#1B4332] tabular-nums">
+            <p className="font-mono text-lg sm:text-xl font-semibold text-[#1B4332] tabular-nums leading-tight">
               ₦0
             </p>
-            <p className="text-sm text-[#414844] mt-1">
+            <p className="text-xs text-[#414844] mt-0.5">
               Hidden fees added at the inspection gate
             </p>
           </div>
           <div>
-            <p className="font-mono text-2xl sm:text-[26px] font-semibold text-[#1B4332] tabular-nums">
+            <p className="font-mono text-lg sm:text-xl font-semibold text-[#1B4332] tabular-nums leading-tight">
               8
             </p>
-            <p className="text-sm text-[#414844] mt-1">
+            <p className="text-xs text-[#414844] mt-0.5">
               AMAC Abuja districts actively covered
             </p>
           </div>
           <div>
-            <p className="font-mono text-2xl sm:text-[26px] font-semibold text-[#1B4332] tabular-nums">
+            <p className="font-mono text-lg sm:text-xl font-semibold text-[#1B4332] tabular-nums leading-tight">
               &lt; 2 hrs
             </p>
-            <p className="text-sm text-[#414844] mt-1">
+            <p className="text-xs text-[#414844] mt-0.5">
               Typical WhatsApp inspection response
             </p>
           </div>

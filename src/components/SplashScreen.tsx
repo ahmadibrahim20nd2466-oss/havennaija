@@ -2,13 +2,25 @@ import React from 'react';
 
 export const HAVEN_LOGO_SRC = '/assets/aistudio/HavenNaija_Verified_Homes_Logo_7f7d0316.png';
 
-export const SplashScreen: React.FC = () => {
+interface SplashScreenProps {
+  hasMusic?: boolean;
+  soundUnlocked?: boolean;
+  onUnlockAudio?: () => void;
+}
+
+export const SplashScreen: React.FC<SplashScreenProps> = ({
+  hasMusic = false,
+  soundUnlocked = false,
+  onUnlockAudio,
+}) => {
   return (
     <div
       role="status"
       aria-live="polite"
       aria-label="Loading HavenNaija"
-      className="fixed inset-0 z-[100] bg-[#FFFFFF] flex flex-col items-center justify-center px-6"
+      onClick={onUnlockAudio}
+      onTouchStart={onUnlockAudio}
+      className="fixed inset-0 z-[100] bg-[#FFFFFF] flex flex-col items-center justify-center px-6 cursor-pointer"
     >
       <div className="flex flex-col items-center gap-7 w-full max-w-[380px]">
         <img
@@ -23,6 +35,12 @@ export const SplashScreen: React.FC = () => {
         >
           <div className="h-full w-full bg-gradient-to-r from-[#1B4332] via-[#1B4332] to-[#D4AF37] animate-splash-progress" />
         </div>
+
+        {hasMusic && !soundUnlocked && (
+          <p className="text-xs tracking-[0.04em] text-[#414844]/80 select-none">
+            Tap anywhere to start with sound
+          </p>
+        )}
       </div>
     </div>
   );
