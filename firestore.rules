@@ -250,6 +250,37 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidVideoManifest(data) {
+      return data.keys().hasAll([
+          'type', 'videoId', 'mimeType', 'chunkCount', 'title', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'type', 'videoId', 'mimeType', 'chunkCount', 'title', 'updatedBy', 'updatedAt'
+        ])
+        && data.type == 'manifest'
+        && isValidId(data.videoId)
+        && data.mimeType is string && data.mimeType.size() >= 6 && data.mimeType.size() <= 60 && data.mimeType[0:6] == 'video/'
+        && data.chunkCount is int && data.chunkCount >= 1 && data.chunkCount <= 60
+        && data.title is string && data.title.size() <= 120
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVideoChunk(data) {
+      return data.keys().hasAll([
+          'type', 'videoId', 'index', 'data', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'type', 'videoId', 'index', 'data', 'updatedBy', 'updatedAt'
+        ])
+        && data.type == 'chunk'
+        && isValidId(data.videoId)
+        && data.index is int && data.index >= 0 && data.index < 60
+        && data.data is string && data.data.size() >= 1 && data.data.size() <= 450000
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
@@ -393,6 +424,33 @@ service cloud.firestore {
         && incoming().updatedBy == request.auth.uid
         && incoming().updatedAt == request.time;
       allow delete: if isSignedIn() && isValidId(docId) && isAdmin();
+    }
+
+    match /siteVideos/{videoId} {
+      allow get: if isValidId(videoId);
+      allow list: if false;
+      allow create, update: if isSignedIn()
+        && isValidId(videoId)
+        && isAdmin()
+        && isValidVideoManifest(incoming())
+        && incoming().videoId == videoId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if isSignedIn() && isValidId(videoId) && isAdmin();
+
+      match /chunks/{chunkId} {
+        allow get: if isValidId(videoId) && isValidId(chunkId);
+        allow list: if false;
+        allow create, update: if isSignedIn()
+          && isValidId(videoId)
+          && isValidId(chunkId)
+          && isAdmin()
+          && isValidVideoChunk(incoming())
+          && incoming().videoId == videoId
+          && incoming().updatedBy == request.auth.uid
+          && incoming().updatedAt == request.time;
+        allow delete: if isSignedIn() && isValidId(videoId) && isValidId(chunkId) && isAdmin();
+      }
     }
   }
 }

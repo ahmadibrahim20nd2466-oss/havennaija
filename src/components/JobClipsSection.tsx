@@ -1,6 +1,7 @@
 import React from 'react';
 import { Clapperboard, MapPin, Upload } from 'lucide-react';
 import { JobClip } from '../types/siteMedia';
+import { ResolvedVideo } from './ResolvedVideo';
 
 interface JobClipsSectionProps {
   clips: JobClip[];
@@ -62,8 +63,8 @@ export const JobClipsSection: React.FC<JobClipsSectionProps> = ({ clips, onOpenA
                 className="bg-[#F7F9F7] border border-[#C1C8C2] rounded-[16px] overflow-hidden flex flex-col"
               >
                 <div className="aspect-[16/10] bg-[#143326] overflow-hidden">
-                  <video
-                    src={clip.videoUrl}
+                  <ResolvedVideo
+                    videoUrl={clip.videoUrl}
                     controls
                     playsInline
                     preload="metadata"

@@ -21,7 +21,9 @@ import {
   saveSiteMedia,
   uploadMusicTrack,
   uploadSiteAsset,
+  uploadVideoFile,
 } from '../lib/firestoreService';
+import { ResolvedVideo } from './ResolvedVideo';
 import { DistrictName } from '../types/property';
 import {
   CoreLeader,
@@ -85,11 +87,13 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
   // Instant local blob previews (shown immediately before/during/even if Storage upload fails)
   const [heroLocalPreview, setHeroLocalPreview] = useState<string>('');
   const [heroLocalType, setHeroLocalType] = useState<'image' | 'video'>('image');
+  const [heroUploadLabel, setHeroUploadLabel] = useState<string>('');
   const [musicLocalPreview, setMusicLocalPreview] = useState<string>('');
   const [musicResolvedPreview, setMusicResolvedPreview] = useState<string>('');
   const [musicUploadLabel, setMusicUploadLabel] = useState<string>('');
   const [leaderLocalPreviews, setLeaderLocalPreviews] = useState<[string, string, string]>(['', '', '']);
   const [clipLocalPreview, setClipLocalPreview] = useState<string>('');
+  const [clipUploadLabel, setClipUploadLabel] = useState<string>('');
 
   // Load error tracking so broken external URLs explain why instead of showing blank
   const [heroPreviewError, setHeroPreviewError] = useState(false);
@@ -171,7 +175,7 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
   const formatUploadError = (err: unknown, fallback: string): string => {
     const msg = err instanceof Error ? err.message : '';
     if (msg && !msg.includes('storage/')) return msg;
-    return `${fallback} Check Firebase Storage rules in Firebase Console → Storage → Rules (paste storage.rules), or paste a direct https:// image/video link.`;
+    return `${fallback} Please try a smaller file or paste a direct https:// link.`;
   };
 
   const setLeaderPreviewError = (idx: 0 | 1 | 2, hasError: boolean) => {
@@ -187,21 +191,28 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
     if (!file) return;
     setMediaError('');
     setHeroPreviewError(false);
-    const detectedType: HeroMediaType = file.type.startsWith('video/') ? 'video' : 'image';
+    const isVideo = file.type.startsWith('video/') || /\.(mp4|webm|mov)$/i.test(file.name);
+    const detectedType: HeroMediaType = isVideo ? 'video' : 'image';
     const localUrl = registerObjectUrl(file);
-    setHeroLocalType(detectedType === 'video' ? 'video' : 'image');
+    setHeroLocalType(isVideo ? 'video' : 'image');
     setHeroLocalPreview(localUrl);
     setHeroMediaType(detectedType);
 
     setUploadingSlot('hero');
+    setHeroUploadLabel(isVideo ? 'Preparing video…' : 'Uploading hero image…');
     try {
-      const remoteUrl = await uploadSiteAsset(file, 'hero', 'hero-backdrop');
+      const remoteUrl = isVideo
+        ? await uploadVideoFile(file, 'hero', 'hero-backdrop', adminUid, (label) => {
+            setHeroUploadLabel(label);
+          })
+        : await uploadSiteAsset(file, 'hero', 'hero-backdrop');
       setHeroMediaUrl(remoteUrl);
       setHeroLocalPreview('');
-      onFlashMessage(`Hero ${detectedType} uploaded. Click "Save Site Media & Team" to publish.`);
+      onFlashMessage(`Hero ${detectedType} saved to cloud. Click "Save Site Media & Team" to publish.`);
     } catch (err) {
       setMediaError(formatUploadError(err, 'Preview shown locally, but cloud upload could not complete.'));
     } finally {
+      setHeroUploadLabel('');
       setUploadingSlot(null);
     }
   };
@@ -368,12 +379,22 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
       let finalVideoUrl = clipVideoUrl.trim();
       if (clipFile) {
         setUploadingSlot('jobClip');
+        setClipUploadLabel('Preparing video…');
         try {
-          finalVideoUrl = await uploadSiteAsset(clipFile, 'jobClips', clipDistrict);
+          finalVideoUrl = await uploadVideoFile(
+            clipFile,
+            'jobClips',
+            clipTitle.trim() || clipDistrict,
+            adminUid,
+            (label) => {
+              setClipUploadLabel(label);
+            },
+          );
         } catch (err) {
           setClipError(formatUploadError(err, 'Video clip upload could not complete.'));
           return;
         } finally {
+          setClipUploadLabel('');
           setUploadingSlot(null);
         }
       } else if (!finalVideoUrl.startsWith('https://') && !finalVideoUrl.startsWith('/')) {
@@ -415,14 +436,15 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
     } catch {
       setClipError('Could not save job done video clip. Please try again.');
     } finally {
+      setClipUploadLabel('');
       setUploadingSlot(null);
       setSavingClip(false);
     }
   };
 
-  const handleDeleteClip = async (id: string) => {
+  const handleDeleteClip = async (id: string, videoUrl?: string) => {
     try {
-      await deleteJobClip(id);
+      await deleteJobClip(id, videoUrl);
       const nextClips = clips.filter((c) => c.id !== id);
       setClips(nextClips);
       onJobClipsChanged(nextClips);
@@ -503,12 +525,12 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
               <Upload className="w-4 h-4" />
               <span>
                 {uploadingSlot === 'hero'
-                  ? 'Uploading hero media…'
-                  : 'Upload Image or Video (JPG/PNG/WebP/MP4/WebM)'}
+                  ? heroUploadLabel || 'Uploading hero media…'
+                  : 'Upload Image or Video (MP4/WebM up to 12 MB)'}
               </span>
               <input
                 type="file"
-                accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime"
+                accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
                 className="sr-only"
                 onChange={(e) => {
                   void handleHeroFileUpload(e.target.files?.[0]);
@@ -521,7 +543,11 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
               <Link2 className="w-4 h-4 text-[#717973] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="url"
-                value={isInlineImageDataUrl(heroMediaUrl) ? '' : heroMediaUrl}
+                value={
+                  isInlineImageDataUrl(heroMediaUrl) || heroMediaUrl.startsWith('/siteVideos/')
+                    ? ''
+                    : heroMediaUrl
+                }
                 onChange={(e) => {
                   const val = e.target.value;
                   setHeroMediaUrl(val);
@@ -534,6 +560,8 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
                 placeholder={
                   isInlineImageDataUrl(heroMediaUrl)
                     ? 'Uploaded photo ready (click Save Site Media & Team)'
+                    : heroMediaUrl.startsWith('/siteVideos/')
+                    ? 'Uploaded video ready (click Save Site Media & Team)'
                     : 'Or paste direct https:// image or video URL...'
                 }
                 className="w-full h-10 pl-9 pr-3 bg-[#F7F9F7] border border-[#C1C8C2] rounded-[8px] text-sm"
@@ -579,9 +607,8 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
               {activeHeroPreviewType !== 'none' && activeHeroPreviewSrc && !heroPreviewError && (
                 <div className="absolute inset-0 pointer-events-none">
                   {activeHeroPreviewType === 'video' ? (
-                    <video
-                      key={activeHeroPreviewSrc}
-                      src={activeHeroPreviewSrc}
+                    <ResolvedVideo
+                      videoUrl={activeHeroPreviewSrc}
                       autoPlay
                       muted
                       loop
@@ -935,7 +962,7 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
             <label className="flex items-center justify-center gap-2 h-11 px-4 text-sm font-medium text-[#1B4332] bg-[#EBF3EC] border border-[#1B4332]/30 hover:bg-[#DDE4DE] rounded-[8px] cursor-pointer transition-colors">
               <Video className="w-4 h-4" />
               <span className="truncate">
-                {clipFile ? clipFile.name : 'Choose Video File (MP4, WebM, MOV)'}
+                {clipFile ? clipFile.name : 'Choose Video File (MP4, WebM, MOV — up to 12 MB)'}
               </span>
               <input
                 type="file"
@@ -974,9 +1001,8 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
 
           {(clipLocalPreview || clipVideoUrl.trim().startsWith('https://')) && (
             <div className="max-w-sm rounded-[10px] overflow-hidden border border-[#C1C8C2] bg-[#143326]">
-              <video
-                key={clipLocalPreview || clipVideoUrl.trim()}
-                src={clipLocalPreview || clipVideoUrl.trim()}
+              <ResolvedVideo
+                videoUrl={clipLocalPreview || clipVideoUrl.trim()}
                 controls
                 playsInline
                 preload="metadata"
@@ -999,7 +1025,7 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
             <Upload className="w-4 h-4" />
             <span>
               {uploadingSlot === 'jobClip'
-                ? 'Uploading Video…'
+                ? clipUploadLabel || 'Uploading Video…'
                 : savingClip
                 ? 'Publishing…'
                 : 'Publish Video Clip'}
@@ -1019,8 +1045,8 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
                 className="bg-[#F7F9F7] border border-[#C1C8C2] rounded-[12px] overflow-hidden flex flex-col"
               >
                 <div className="aspect-[16/10] bg-[#143326]">
-                  <video
-                    src={clip.videoUrl}
+                  <ResolvedVideo
+                    videoUrl={clip.videoUrl}
                     controls
                     playsInline
                     preload="metadata"
@@ -1042,7 +1068,7 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
                   <div className="pt-2 border-t border-[#DDE4DE] flex justify-end">
                     <button
                       type="button"
-                      onClick={() => void handleDeleteClip(clip.id)}
+                      onClick={() => void handleDeleteClip(clip.id, clip.videoUrl)}
                       className="inline-flex items-center gap-1 text-xs text-[#BA1A1A] hover:underline cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />

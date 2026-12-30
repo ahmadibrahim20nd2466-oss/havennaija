@@ -892,12 +892,15 @@ export async function createJobClip(input: NewJobClipInput, adminUid: string): P
   }
 }
 
-export async function deleteJobClip(id: string): Promise<void> {
+export async function deleteJobClip(id: string, videoUrl?: string): Promise<void> {
   const path = `jobClips/${id}`;
   try {
     await deleteDoc(doc(db, 'jobClips', id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+  if (videoUrl && videoUrl.startsWith('/siteVideos/')) {
+    await deleteFirestoreVideo(videoUrl);
   }
 }
 
@@ -1127,5 +1130,251 @@ export async function resolveMusicPlayableUrl(
     return { src: URL.createObjectURL(blob), isBlob: true };
   } catch {
     return { src: '', isBlob: false };
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Video Upload (Firebase Storage with Firestore Chunk Fallback)
+// -----------------------------------------------------------------------------
+const VIDEO_CHUNK_CHARS = 400000;
+const MAX_VIDEO_CHUNKS = 60; // Matches firestore.rules cap (~18 MB max binary)
+const MAX_FIRESTORE_VIDEO_BYTES = 12 * 1024 * 1024; // Keep upload snappy (~42 chunks max)
+const VIDEO_CACHE_NAME = 'havennaija-video-v1';
+const VIDEO_CACHE_PREFIX = 'https://havennaija.cache/siteVideos/';
+
+function inferVideoMimeType(file: File): string {
+  if (file.type && file.type.startsWith('video/')) {
+    return file.type.slice(0, 60);
+  }
+  const lower = file.name.toLowerCase();
+  if (lower.endsWith('.webm')) return 'video/webm';
+  if (lower.endsWith('.mov')) return 'video/quicktime';
+  return 'video/mp4';
+}
+
+async function readCachedVideoBlob(videoId: string): Promise<Blob | null> {
+  if (!videoId || typeof window === 'undefined' || !('caches' in window)) {
+    return null;
+  }
+  try {
+    const cache = await window.caches.open(VIDEO_CACHE_NAME);
+    const match = await cache.match(`${VIDEO_CACHE_PREFIX}${videoId}`);
+    if (!match) return null;
+    const blob = await match.blob();
+    return blob.size > 0 ? blob : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeCachedVideoBlob(videoId: string, blob: Blob, mimeType: string): Promise<void> {
+  if (!videoId || typeof window === 'undefined' || !('caches' in window)) {
+    return;
+  }
+  try {
+    const cache = await window.caches.open(VIDEO_CACHE_NAME);
+    await cache.put(
+      `${VIDEO_CACHE_PREFIX}${videoId}`,
+      new Response(blob, {
+        headers: {
+          'Content-Type': mimeType || 'video/mp4',
+          'Cache-Control': 'public, max-age=31536000',
+        },
+      }),
+    );
+  } catch {
+    // Cache API may be unavailable in private mode or quota-limited browsers; ignore gracefully.
+  }
+}
+
+async function removeCachedVideoBlob(videoId: string): Promise<void> {
+  if (!videoId || typeof window === 'undefined' || !('caches' in window)) {
+    return;
+  }
+  try {
+    const cache = await window.caches.open(VIDEO_CACHE_NAME);
+    await cache.delete(`${VIDEO_CACHE_PREFIX}${videoId}`);
+  } catch {
+    // Ignore cache deletion errors
+  }
+}
+
+export async function uploadVideoFile(
+  file: File,
+  folder: 'hero' | 'jobClips',
+  title: string,
+  adminUid: string,
+  onProgress?: (label: string) => void,
+): Promise<string> {
+  if (!ALLOWED_VIDEO_TYPES.has(file.type) && !/\.(mp4|webm|mov)$/i.test(file.name)) {
+    throw new Error('Please upload an MP4, WebM, or MOV video file.');
+  }
+
+  const mimeType = inferVideoMimeType(file);
+  const ext = inferExtension(file, 'mp4');
+  const safeHint = sanitizeId(title.toLowerCase()) || folder;
+
+  // Try Firebase Storage first if the bucket exists
+  const bucketReady = await checkStorageBucketAvailable();
+  if (bucketReady) {
+    try {
+      onProgress?.('Uploading video to cloud storage…');
+      const storagePath = `${folder}/${Date.now()}_${safeHint}.${ext}`;
+      const storageRef = ref(storage, storagePath);
+      await uploadBytes(storageRef, file, {
+        contentType: mimeType,
+        cacheControl: 'public,max-age=31536000',
+      });
+      const downloadUrl = await getDownloadURL(storageRef);
+      if (downloadUrl.length <= 500) {
+        return downloadUrl;
+      }
+    } catch (error) {
+      if (!isStorageFallbackError(error)) {
+        throw error;
+      }
+    }
+  }
+
+  // Seamless fallback: save video directly in Firestore chunks so uploads work without Storage setup
+  if (file.size > MAX_FIRESTORE_VIDEO_BYTES) {
+    const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+    throw new Error(
+      `This video is ${sizeMb} MB. Please trim or compress it to under 12 MB (short MP4/WebM clip), or paste a direct https:// video link.`,
+    );
+  }
+
+  onProgress?.('Preparing video for cloud upload…');
+  const buffer = await file.arrayBuffer();
+  const base64 = uint8ToBase64(new Uint8Array(buffer));
+  const chunkCount = Math.ceil(base64.length / VIDEO_CHUNK_CHARS);
+  if (chunkCount < 1 || chunkCount > MAX_VIDEO_CHUNKS) {
+    throw new Error('Video is too large for database storage. Please upload a clip under 12 MB.');
+  }
+
+  const videoId = `vid_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const safeTitle = clampStr(title || file.name.replace(/\.[^/.]+$/, '') || 'HavenNaija Video', 120);
+
+  // Upload chunks in small parallel batches of 3 for fast, reliable progress
+  let uploaded = 0;
+  const BATCH_SIZE = 3;
+  for (let start = 0; start < chunkCount; start += BATCH_SIZE) {
+    const end = Math.min(chunkCount, start + BATCH_SIZE);
+    const batchPromises: Promise<void>[] = [];
+    for (let i = start; i < end; i++) {
+      const slice = base64.slice(i * VIDEO_CHUNK_CHARS, (i + 1) * VIDEO_CHUNK_CHARS);
+      batchPromises.push(
+        setDoc(doc(db, 'siteVideos', videoId, 'chunks', `chunk_${i}`), {
+          type: 'chunk',
+          videoId,
+          index: i,
+          data: slice,
+          updatedBy: adminUid,
+          updatedAt: serverTimestamp(),
+        }).then(() => {
+          uploaded += 1;
+          onProgress?.(`Saving video to cloud (${uploaded}/${chunkCount})…`);
+        }),
+      );
+    }
+    try {
+      await Promise.all(batchPromises);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `siteVideos/${videoId}/chunks`);
+    }
+  }
+
+  onProgress?.('Finalizing video…');
+  try {
+    await setDoc(doc(db, 'siteVideos', videoId), {
+      type: 'manifest',
+      videoId,
+      mimeType,
+      chunkCount,
+      title: safeTitle,
+      updatedBy: adminUid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `siteVideos/${videoId}`);
+  }
+
+  void writeCachedVideoBlob(videoId, new Blob([buffer], { type: mimeType }), mimeType);
+  return `/siteVideos/${videoId}`;
+}
+
+export async function resolveVideoPlayableUrl(
+  videoUrl: string,
+): Promise<{ src: string; isBlob: boolean }> {
+  const trimmed = videoUrl.trim();
+  if (!trimmed) return { src: '', isBlob: false };
+  if (!trimmed.startsWith('/siteVideos/')) {
+    return { src: trimmed, isBlob: false };
+  }
+
+  const videoId = trimmed.replace('/siteVideos/', '').trim();
+  if (!videoId) return { src: '', isBlob: false };
+
+  const cachedBlob = await readCachedVideoBlob(videoId);
+  if (cachedBlob) {
+    return { src: URL.createObjectURL(cachedBlob), isBlob: true };
+  }
+
+  try {
+    const manifestSnap = await getDoc(doc(db, 'siteVideos', videoId));
+    if (!manifestSnap.exists()) return { src: '', isBlob: false };
+    const manifest = manifestSnap.data();
+    const chunkCount = Number(manifest.chunkCount || 0);
+    const mimeType =
+      typeof manifest.mimeType === 'string' && manifest.mimeType.startsWith('video/')
+        ? manifest.mimeType
+        : 'video/mp4';
+    if (manifest.videoId !== videoId || chunkCount < 1 || chunkCount > MAX_VIDEO_CHUNKS) {
+      return { src: '', isBlob: false };
+    }
+
+    const snaps = await Promise.all(
+      Array.from({ length: chunkCount }, (_, i) =>
+        getDoc(doc(db, 'siteVideos', videoId, 'chunks', `chunk_${i}`)),
+      ),
+    );
+    let combined = '';
+    for (let i = 0; i < snaps.length; i++) {
+      const snap = snaps[i];
+      if (!snap.exists()) return { src: '', isBlob: false };
+      const d = snap.data();
+      if (d.videoId !== videoId || typeof d.data !== 'string') {
+        return { src: '', isBlob: false };
+      }
+      combined += d.data;
+    }
+
+    const bytes = base64ToUint8(combined);
+    const blob = new Blob([bytes.buffer as ArrayBuffer], { type: mimeType });
+    void writeCachedVideoBlob(videoId, blob, mimeType);
+    return { src: URL.createObjectURL(blob), isBlob: true };
+  } catch {
+    return { src: '', isBlob: false };
+  }
+}
+
+export async function deleteFirestoreVideo(videoUrl: string): Promise<void> {
+  const videoId = videoUrl.replace('/siteVideos/', '').trim();
+  if (!videoId) return;
+  try {
+    const manifestRef = doc(db, 'siteVideos', videoId);
+    const manifestSnap = await getDoc(manifestRef);
+    const chunkCount = manifestSnap.exists() ? Number(manifestSnap.data()?.chunkCount || 0) : 0;
+    if (chunkCount > 0 && chunkCount <= MAX_VIDEO_CHUNKS) {
+      await Promise.all(
+        Array.from({ length: chunkCount }, (_, i) =>
+          deleteDoc(doc(db, 'siteVideos', videoId, 'chunks', `chunk_${i}`)).catch(() => {}),
+        ),
+      );
+    }
+    await deleteDoc(manifestRef).catch(() => {});
+    void removeCachedVideoBlob(videoId);
+  } catch {
+    // Non-fatal cleanup error; clip record is already removed
   }
 }

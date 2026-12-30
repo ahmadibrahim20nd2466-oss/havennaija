@@ -4,6 +4,7 @@ import { DISTRICT_LIST } from '../data/properties';
 import { DistrictName, ListingType } from '../types/property';
 import { HeroMediaType } from '../types/siteMedia';
 import { PropertyArtwork } from './PropertyArtwork';
+import { ResolvedVideo } from './ResolvedVideo';
 
 interface HeroSearchProps {
   listingType: ListingType | 'all';
@@ -54,9 +55,8 @@ export const HeroSearch: React.FC<HeroSearchProps> = ({
       {hasBackdrop && (
         <div aria-hidden="true" className="absolute inset-0 pointer-events-none select-none">
           {heroMediaType === 'video' ? (
-            <video
-              key={heroMediaUrl}
-              src={heroMediaUrl}
+            <ResolvedVideo
+              videoUrl={heroMediaUrl}
               autoPlay
               muted
               loop

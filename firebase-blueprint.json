@@ -470,6 +470,12 @@
     },
     "/siteMusic/{docId}": {
       "description": "Publicly readable, admin-writable background audio manifest and base64 chunks used automatically when Firebase Storage is not enabled."
+    },
+    "/siteVideos/{videoId}": {
+      "description": "Publicly readable (get-only), admin-writable video manifest documents for hero backdrops and job-done clips stored in Firestore when Firebase Storage is not enabled."
+    },
+    "/siteVideos/{videoId}/chunks/{chunkId}": {
+      "description": "Publicly readable (get-only), admin-writable base64 video chunks belonging to a /siteVideos/{videoId} manifest."
     }
   }
 }
