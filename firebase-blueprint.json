@@ -467,6 +467,9 @@
     "/jobClips/{clipId}": {
       "schema": { "$ref": "#/entities/JobClip" },
       "description": "Publicly readable job-done handover video clips managed strictly by verified admins."
+    },
+    "/siteMusic/{docId}": {
+      "description": "Publicly readable, admin-writable background audio manifest and base64 chunks used automatically when Firebase Storage is not enabled."
     }
   }
 }

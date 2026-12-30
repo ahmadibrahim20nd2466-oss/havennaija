@@ -17,7 +17,9 @@ import { DISTRICT_LIST } from '../data/properties';
 import {
   createJobClip,
   deleteJobClip,
+  resolveMusicPlayableUrl,
   saveSiteMedia,
+  uploadMusicTrack,
   uploadSiteAsset,
 } from '../lib/firestoreService';
 import { DistrictName } from '../types/property';
@@ -84,6 +86,8 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
   const [heroLocalPreview, setHeroLocalPreview] = useState<string>('');
   const [heroLocalType, setHeroLocalType] = useState<'image' | 'video'>('image');
   const [musicLocalPreview, setMusicLocalPreview] = useState<string>('');
+  const [musicResolvedPreview, setMusicResolvedPreview] = useState<string>('');
+  const [musicUploadLabel, setMusicUploadLabel] = useState<string>('');
   const [leaderLocalPreviews, setLeaderLocalPreviews] = useState<[string, string, string]>(['', '', '']);
   const [clipLocalPreview, setClipLocalPreview] = useState<string>('');
 
@@ -137,6 +141,33 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
     setClips(initialClips);
   }, [initialClips]);
 
+  // Resolve Firestore-stored /siteMusic/... track into a playable Blob URL for preview
+  useEffect(() => {
+    let active = true;
+    let createdBlob = '';
+    const trimmed = musicUrl.trim();
+    if (!trimmed.startsWith('/siteMusic/')) {
+      setMusicResolvedPreview(trimmed);
+      return;
+    }
+    resolveMusicPlayableUrl(trimmed)
+      .then((res) => {
+        if (!active) {
+          if (res.isBlob && res.src) URL.revokeObjectURL(res.src);
+          return;
+        }
+        if (res.isBlob && res.src) createdBlob = res.src;
+        setMusicResolvedPreview(res.src);
+      })
+      .catch(() => {
+        if (active) setMusicResolvedPreview('');
+      });
+    return () => {
+      active = false;
+      if (createdBlob) URL.revokeObjectURL(createdBlob);
+    };
+  }, [musicUrl]);
+
   const formatUploadError = (err: unknown, fallback: string): string => {
     const msg = err instanceof Error ? err.message : '';
     if (msg && !msg.includes('storage/')) return msg;
@@ -180,20 +211,25 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
     setMediaError('');
     const localUrl = registerObjectUrl(file);
     setMusicLocalPreview(localUrl);
-    if (!musicTitle.trim() || musicTitle === 'HavenNaija Lounge Audio') {
-      const cleanTitle = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 60);
-      if (cleanTitle) setMusicTitle(cleanTitle);
-    }
+    const derivedTitle =
+      !musicTitle.trim() || musicTitle === 'HavenNaija Lounge Audio'
+        ? file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 60)
+        : musicTitle.trim();
+    if (derivedTitle) setMusicTitle(derivedTitle);
 
     setUploadingSlot('music');
+    setMusicUploadLabel('Preparing audio…');
     try {
-      const remoteUrl = await uploadSiteAsset(file, 'music', 'site-music');
+      const remoteUrl = await uploadMusicTrack(file, derivedTitle, adminUid, (label) => {
+        setMusicUploadLabel(label);
+      });
       setMusicUrl(remoteUrl);
       setMusicLocalPreview('');
-      onFlashMessage('Audio track uploaded. Click "Save Site Media & Team" to publish.');
+      onFlashMessage('Audio track saved to cloud. Click "Save Site Media & Team" to publish live.');
     } catch (err) {
       setMediaError(formatUploadError(err, 'Preview loaded locally, but cloud music upload could not complete.'));
     } finally {
+      setMusicUploadLabel('');
       setUploadingSlot(null);
     }
   };
@@ -402,7 +438,7 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
     : activeHeroPreviewSrc
     ? detectMediaTypeFromUrl(activeHeroPreviewSrc, heroMediaType)
     : 'none';
-  const activeMusicPreviewSrc = musicLocalPreview || musicUrl.trim();
+  const activeMusicPreviewSrc = musicLocalPreview || musicResolvedPreview;
 
   return (
     <div className="space-y-8">
@@ -636,8 +672,8 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
               <Upload className="w-4 h-4" />
               <span>
                 {uploadingSlot === 'music'
-                  ? 'Uploading audio…'
-                  : 'Upload Audio File (MP3, WAV, M4A, OGG)'}
+                  ? musicUploadLabel || 'Uploading audio…'
+                  : 'Upload Audio File (MP3, WAV, M4A, OGG — up to 7 MB)'}
               </span>
               <input
                 type="file"
@@ -654,12 +690,16 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
               <Link2 className="w-4 h-4 text-[#717973] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="url"
-                value={musicUrl}
+                value={musicUrl.startsWith('/siteMusic/') ? '' : musicUrl}
                 onChange={(e) => {
                   setMusicUrl(e.target.value);
                   setMusicLocalPreview('');
                 }}
-                placeholder="Or paste direct https:// MP3 / audio link..."
+                placeholder={
+                  musicUrl.startsWith('/siteMusic/')
+                    ? 'Uploaded music ready (click Save Site Media & Team)'
+                    : 'Or paste direct https:// MP3 / audio link...'
+                }
                 className="w-full h-10 pl-9 pr-3 bg-[#F7F9F7] border border-[#C1C8C2] rounded-[8px] text-sm"
               />
             </div>
@@ -670,15 +710,21 @@ export const SiteMediaManager: React.FC<SiteMediaManagerProps> = ({
             {activeMusicPreviewSrc ? (
               <>
                 <audio key={activeMusicPreviewSrc} src={activeMusicPreviewSrc} controls className="w-full" />
-                {musicLocalPreview && (
+                {musicLocalPreview ? (
                   <p className="text-[11px] text-[#735C00]">
-                    Local audio preview{uploadingSlot === 'music' ? ' while uploading…' : ' (cloud upload not completed yet)'}.
+                    {uploadingSlot === 'music'
+                      ? musicUploadLabel || 'Uploading audio to cloud…'
+                      : 'Local preview shown (upload did not finish).'}
                   </p>
-                )}
+                ) : musicUrl.startsWith('/siteMusic/') ? (
+                  <p className="text-[11px] text-[#0E3727]">
+                    Saved to cloud — plays automatically in the background when visitors enter your website.
+                  </p>
+                ) : null}
               </>
             ) : (
               <p className="text-xs text-[#717973] leading-relaxed">
-                No audio track uploaded yet. Upload an MP3/WAV/M4A file (under 20 MB) or paste an HTTPS audio link, then save below.
+                No audio track uploaded yet. Upload an MP3/WAV/M4A file (under 7 MB) or paste an HTTPS audio link, then click Save Site Media &amp; Team below.
               </p>
             )}
           </div>

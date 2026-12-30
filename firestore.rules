@@ -219,6 +219,37 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidMusicManifest(data) {
+      return data.keys().hasAll([
+          'type', 'trackId', 'mimeType', 'chunkCount', 'title', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'type', 'trackId', 'mimeType', 'chunkCount', 'title', 'updatedBy', 'updatedAt'
+        ])
+        && data.type == 'manifest'
+        && isValidId(data.trackId)
+        && data.mimeType is string && data.mimeType.size() >= 6 && data.mimeType.size() <= 60 && data.mimeType[0:6] == 'audio/'
+        && data.chunkCount is int && data.chunkCount >= 1 && data.chunkCount <= 25
+        && data.title is string && data.title.size() <= 80
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMusicChunk(data) {
+      return data.keys().hasAll([
+          'type', 'trackId', 'index', 'data', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'type', 'trackId', 'index', 'data', 'updatedBy', 'updatedAt'
+        ])
+        && data.type == 'chunk'
+        && isValidId(data.trackId)
+        && data.index is int && data.index >= 0 && data.index < 25
+        && data.data is string && data.data.size() >= 1 && data.data.size() <= 450000
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
@@ -350,6 +381,18 @@ service cloud.firestore {
           'title', 'district', 'videoUrl', 'completionNote', 'completedDate', 'updatedAt'
         ]);
       allow delete: if isSignedIn() && isValidId(clipId) && isAdmin();
+    }
+
+    match /siteMusic/{docId} {
+      allow get: if isValidId(docId);
+      allow list: if false;
+      allow create, update: if isSignedIn()
+        && isValidId(docId)
+        && isAdmin()
+        && (isValidMusicManifest(incoming()) || isValidMusicChunk(incoming()))
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if isSignedIn() && isValidId(docId) && isAdmin();
     }
   }
 }

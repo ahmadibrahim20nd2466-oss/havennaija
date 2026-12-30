@@ -18,6 +18,7 @@ import {
   fetchJobClips,
   fetchListingsFromFirestore,
   fetchSiteMedia,
+  resolveMusicPlayableUrl,
   submitInspectionToFirestore,
   submitRequestToFirestore,
 } from './lib/firestoreService';
@@ -66,6 +67,7 @@ export default function App() {
     readStored(STORAGE_BOOKINGS, []),
   );
   const [siteMedia, setSiteMedia] = useState<SiteMediaConfig>(DEFAULT_SITE_MEDIA);
+  const [resolvedMusicSrc, setResolvedMusicSrc] = useState('');
   const [jobClips, setJobClips] = useState<JobClip[]>([]);
   const [isMusicPlaying, setIsMusicPlaying] = useState(false);
   const [showSplash, setShowSplash] = useState(true);
@@ -73,6 +75,7 @@ export default function App() {
 
   const listingsRef = useRef<HTMLElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const userPausedMusicRef = useRef(false);
 
   // Show branded logo loading screen for 3 seconds on every visit
   useEffect(() => {
@@ -130,27 +133,107 @@ export default function App() {
     };
   }, []);
 
-  // Keep music playback in sync when musicUrl is cleared or changed
+  // Resolve musicUrl (supports direct https:// URLs and Firestore-stored /siteMusic/... tracks)
+  useEffect(() => {
+    let active = true;
+    let createdBlob = '';
+    if (!siteMedia.musicUrl) {
+      setResolvedMusicSrc('');
+      setIsMusicPlaying(false);
+      return;
+    }
+    resolveMusicPlayableUrl(siteMedia.musicUrl)
+      .then((res) => {
+        if (!active) {
+          if (res.isBlob && res.src) URL.revokeObjectURL(res.src);
+          return;
+        }
+        if (res.isBlob && res.src) createdBlob = res.src;
+        setResolvedMusicSrc(res.src);
+      })
+      .catch(() => {
+        if (active) setResolvedMusicSrc('');
+      });
+    return () => {
+      active = false;
+      if (createdBlob) URL.revokeObjectURL(createdBlob);
+    };
+  }, [siteMedia.musicUrl]);
+
+  // Allow background music to play automatically once ready (with first-tap unlock if browser blocks autoplay)
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
-    if (!siteMedia.musicUrl) {
+    if (!resolvedMusicSrc) {
       audio.pause();
       setIsMusicPlaying(false);
+      return;
     }
-  }, [siteMedia.musicUrl]);
+
+    audio.volume = 0.45;
+    let removed = false;
+
+    const cleanupUnlockListeners = () => {
+      if (removed) return;
+      removed = true;
+      window.removeEventListener('pointerdown', tryStartOnInteraction);
+      window.removeEventListener('click', tryStartOnInteraction);
+      window.removeEventListener('touchstart', tryStartOnInteraction);
+      window.removeEventListener('keydown', tryStartOnInteraction);
+    };
+
+    const attemptPlay = () => {
+      if (userPausedMusicRef.current || !audioRef.current) return;
+      const playPromise = audioRef.current.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            setIsMusicPlaying(true);
+            cleanupUnlockListeners();
+          })
+          .catch(() => {
+            // Browser blocked autoplay until first user interaction; unlock listeners stay armed.
+          });
+      }
+    };
+
+    function tryStartOnInteraction() {
+      if (userPausedMusicRef.current) {
+        cleanupUnlockListeners();
+        return;
+      }
+      attemptPlay();
+    }
+
+    attemptPlay();
+    window.addEventListener('pointerdown', tryStartOnInteraction, { passive: true });
+    window.addEventListener('click', tryStartOnInteraction, { passive: true });
+    window.addEventListener('touchstart', tryStartOnInteraction, { passive: true });
+    window.addEventListener('keydown', tryStartOnInteraction, { passive: true });
+
+    return () => {
+      cleanupUnlockListeners();
+    };
+  }, [resolvedMusicSrc, showSplash]);
 
   const handleToggleMusic = () => {
     if (!siteMedia.musicUrl) {
       showToast('Upload a background music track in Admin Portal → Site Media & Team.');
       return;
     }
+    if (!resolvedMusicSrc) {
+      showToast('Loading background music track…');
+      return;
+    }
     const audio = audioRef.current;
     if (!audio) return;
     if (isMusicPlaying) {
+      userPausedMusicRef.current = true;
       audio.pause();
       setIsMusicPlaying(false);
     } else {
+      userPausedMusicRef.current = false;
+      audio.volume = 0.45;
       audio
         .play()
         .then(() => {
@@ -300,9 +383,11 @@ export default function App() {
       {showSplash && <SplashScreen />}
       <audio
         ref={audioRef}
-        src={siteMedia.musicUrl || undefined}
+        src={resolvedMusicSrc || undefined}
         loop
-        preload="none"
+        autoPlay
+        playsInline
+        preload="auto"
         onPause={() => setIsMusicPlaying(false)}
         onPlay={() => setIsMusicPlaying(true)}
       />
@@ -321,7 +406,7 @@ export default function App() {
               setActiveListing(target);
             }}
             onOpenAdmin={openAdmin}
-            hasMusic={Boolean(siteMedia.musicUrl)}
+            hasMusic={Boolean(resolvedMusicSrc || siteMedia.musicUrl)}
             isMusicPlaying={isMusicPlaying}
             musicTitle={siteMedia.musicTitle}
             onToggleMusic={handleToggleMusic}

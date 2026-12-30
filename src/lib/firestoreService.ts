@@ -900,3 +900,175 @@ export async function deleteJobClip(id: string): Promise<void> {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+// -----------------------------------------------------------------------------
+// Background Music Upload (Firebase Storage with Firestore Chunk Fallback)
+// -----------------------------------------------------------------------------
+const MUSIC_CHUNK_CHARS = 400000;
+const MAX_MUSIC_CHUNKS = 25; // ~7.5 MB binary MP3/audio max in Firestore fallback
+const MAX_FIRESTORE_AUDIO_BYTES = 7 * 1024 * 1024;
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  const step = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += step) {
+    const slice = bytes.subarray(i, i + step);
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+function base64ToUint8(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const len = binary.length;
+  const out = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+function inferAudioMimeType(file: File): string {
+  if (file.type && file.type.startsWith('audio/')) {
+    return file.type.slice(0, 60);
+  }
+  const lower = file.name.toLowerCase();
+  if (lower.endsWith('.wav')) return 'audio/wav';
+  if (lower.endsWith('.m4a')) return 'audio/mp4';
+  if (lower.endsWith('.ogg')) return 'audio/ogg';
+  if (lower.endsWith('.aac')) return 'audio/aac';
+  return 'audio/mpeg';
+}
+
+export async function uploadMusicTrack(
+  file: File,
+  title: string,
+  adminUid: string,
+  onProgress?: (label: string) => void,
+): Promise<string> {
+  if (!ALLOWED_AUDIO_TYPES.has(file.type) && !/\.(mp3|wav|m4a|ogg|aac)$/i.test(file.name)) {
+    throw new Error('Please upload an MP3, WAV, M4A, OGG, or AAC audio file.');
+  }
+
+  // Try Firebase Storage first if the bucket exists
+  const bucketReady = await checkStorageBucketAvailable();
+  if (bucketReady) {
+    try {
+      onProgress?.('Uploading audio to cloud storage…');
+      const ext = inferExtension(file, 'mp3');
+      const storagePath = `music/${Date.now()}_site-music.${ext}`;
+      const storageRef = ref(storage, storagePath);
+      await uploadBytes(storageRef, file, {
+        contentType: inferAudioMimeType(file),
+        cacheControl: 'public,max-age=31536000',
+      });
+      const downloadUrl = await getDownloadURL(storageRef);
+      if (downloadUrl.length <= 500) {
+        return downloadUrl;
+      }
+    } catch (error) {
+      if (!isStorageFallbackError(error)) {
+        throw error;
+      }
+    }
+  }
+
+  // Seamless fallback: save audio in Firestore chunks so background music works immediately
+  if (file.size > MAX_FIRESTORE_AUDIO_BYTES) {
+    throw new Error(
+      'Audio file is larger than 7 MB. Please use a shorter/smaller MP3 (under 7 MB), paste a direct https:// audio link, or enable Firebase Storage.',
+    );
+  }
+
+  const buffer = await file.arrayBuffer();
+  const base64 = uint8ToBase64(new Uint8Array(buffer));
+  const chunkCount = Math.ceil(base64.length / MUSIC_CHUNK_CHARS);
+  if (chunkCount < 1 || chunkCount > MAX_MUSIC_CHUNKS) {
+    throw new Error('Audio file is too large for database storage. Please upload an MP3 under 7 MB.');
+  }
+
+  const trackId = `track_${Date.now().toString(36)}`;
+  const mimeType = inferAudioMimeType(file);
+  const safeTitle = clampStr(title || file.name.replace(/\.[^/.]+$/, '') || 'HavenNaija Audio', 80);
+
+  for (let i = 0; i < chunkCount; i++) {
+    onProgress?.(`Saving audio to cloud (${i + 1}/${chunkCount})…`);
+    const slice = base64.slice(i * MUSIC_CHUNK_CHARS, (i + 1) * MUSIC_CHUNK_CHARS);
+    try {
+      await setDoc(doc(db, 'siteMusic', `chunk_${i}`), {
+        type: 'chunk',
+        trackId,
+        index: i,
+        data: slice,
+        updatedBy: adminUid,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `siteMusic/chunk_${i}`);
+    }
+  }
+
+  onProgress?.('Finalizing audio track…');
+  try {
+    await setDoc(doc(db, 'siteMusic', 'manifest'), {
+      type: 'manifest',
+      trackId,
+      mimeType,
+      chunkCount,
+      title: safeTitle,
+      updatedBy: adminUid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'siteMusic/manifest');
+  }
+
+  return `/siteMusic/${trackId}`;
+}
+
+export async function resolveMusicPlayableUrl(
+  musicUrl: string,
+): Promise<{ src: string; isBlob: boolean }> {
+  const trimmed = musicUrl.trim();
+  if (!trimmed) return { src: '', isBlob: false };
+  if (!trimmed.startsWith('/siteMusic/')) {
+    return { src: trimmed, isBlob: false };
+  }
+
+  const expectedTrackId = trimmed.replace('/siteMusic/', '').trim();
+  try {
+    const manifestSnap = await getDoc(doc(db, 'siteMusic', 'manifest'));
+    if (!manifestSnap.exists()) return { src: '', isBlob: false };
+    const manifest = manifestSnap.data();
+    const trackId = String(manifest.trackId || '');
+    const chunkCount = Number(manifest.chunkCount || 0);
+    const mimeType =
+      typeof manifest.mimeType === 'string' && manifest.mimeType.startsWith('audio/')
+        ? manifest.mimeType
+        : 'audio/mpeg';
+    if (!trackId || (expectedTrackId && trackId !== expectedTrackId) || chunkCount < 1 || chunkCount > MAX_MUSIC_CHUNKS) {
+      return { src: '', isBlob: false };
+    }
+
+    const chunkPromises = Array.from({ length: chunkCount }, (_, i) =>
+      getDoc(doc(db, 'siteMusic', `chunk_${i}`)),
+    );
+    const snaps = await Promise.all(chunkPromises);
+    let combined = '';
+    for (let i = 0; i < snaps.length; i++) {
+      const snap = snaps[i];
+      if (!snap.exists()) return { src: '', isBlob: false };
+      const d = snap.data();
+      if (d.trackId !== trackId || typeof d.data !== 'string') {
+        return { src: '', isBlob: false };
+      }
+      combined += d.data;
+    }
+
+    const bytes = base64ToUint8(combined);
+    const blob = new Blob([bytes.buffer as ArrayBuffer], { type: mimeType });
+    return { src: URL.createObjectURL(blob), isBlob: true };
+  } catch {
+    return { src: '', isBlob: false };
+  }
+}
