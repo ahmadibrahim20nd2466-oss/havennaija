@@ -53,8 +53,8 @@ export const Footer: React.FC<FooterProps> = ({ onOpenAdmin }) => {
           <div className="md:col-span-4 space-y-2.5 text-sm">
             <p className="text-[#D4AF37] font-medium mb-3">Abuja AMAC Desk</p>
             <p className="text-white/80">Plot 48, Aminu Kano Crescent, Wuse II, Abuja</p>
-            <p className="text-white/80 font-mono text-xs">+234 (0) 809 000 0412</p>
-            <p className="text-white/80">inspections@havennaija.example</p>
+            <p className="text-white/80 font-mono text-xs">+234 (0) 703 296 4052</p>
+            <p className="text-white/80">labasslabass90@gmail.com</p>
           </div>
         </div>
 

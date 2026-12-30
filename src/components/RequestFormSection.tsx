@@ -130,7 +130,7 @@ export const RequestFormSection: React.FC<RequestFormSectionProps> = ({
                 </p>
                 <div className="flex flex-wrap gap-3 pt-2">
                   <a
-                    href={`https://wa.me/2348090000412?text=${encodeURIComponent(
+                    href={`https://wa.me/2347032964052?text=${encodeURIComponent(
                       `Hello HavenNaija, following up on my property brief ${latestRequest.id}: ${latestRequest.bedrooms} in ${latestRequest.district} (${latestRequest.listingType}) budget ${latestRequest.maxBudget}.`
                     )}`}
                     target="_blank"

@@ -13,6 +13,7 @@ import { PropertyDrawer } from './components/PropertyDrawer';
 import { RequestFormSection } from './components/RequestFormSection';
 import { SplashScreen } from './components/SplashScreen';
 import { VerificationSection } from './components/VerificationSection';
+import { WhatsAppWidget } from './components/WhatsAppWidget';
 import { DISTRICT_LIST, PROPERTY_LISTINGS } from './data/properties';
 import {
   fetchJobClips,
@@ -735,21 +736,27 @@ export default function App() {
             onConfirmBooking={handleConfirmBooking}
           />
 
-          {/* Clean prompt shown only when browser policy blocks unmuted autoplay before first gesture */}
-          {!showSplash && resolvedMusicSrc && autoplayBlocked && !isMusicPlaying && !userPausedMusicRef.current && (
-            <button
-              type="button"
-              data-music-toggle="true"
-              onClick={handleToggleMusic}
-              className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2.5 bg-[#1B4332] hover:bg-[#143326] text-white border border-[#D4AF37]/60 text-xs sm:text-sm font-medium px-4 py-2.5 rounded-[10px] shadow-[var(--shadow-card-hover)] transition-colors cursor-pointer animate-reveal"
-            >
-              <span className="inline-flex items-end gap-[2px] h-3.5" aria-hidden="true">
-                <span className="w-[2.5px] h-full bg-[#D4AF37] rounded-[1px] eq-bar eq-bar-playing-1" />
-                <span className="w-[2.5px] h-full bg-[#D4AF37] rounded-[1px] eq-bar eq-bar-playing-2" />
-                <span className="w-[2.5px] h-full bg-[#D4AF37] rounded-[1px] eq-bar eq-bar-playing-3" />
-              </span>
-              <span>Turn on music</span>
-            </button>
+          {/* Bottom-right floating dock: optional Turn on music prompt + WhatsApp online widget */}
+          {!showSplash && (
+            <div className="fixed bottom-5 right-5 z-40 flex flex-col items-end gap-2.5">
+              {resolvedMusicSrc && autoplayBlocked && !isMusicPlaying && !userPausedMusicRef.current && (
+                <button
+                  type="button"
+                  data-music-toggle="true"
+                  onClick={handleToggleMusic}
+                  className="inline-flex items-center gap-2.5 bg-[#1B4332] hover:bg-[#143326] text-white border border-[#D4AF37]/60 text-xs sm:text-sm font-medium px-4 py-2.5 rounded-[10px] shadow-[var(--shadow-card-hover)] transition-colors cursor-pointer animate-reveal"
+                >
+                  <span className="inline-flex items-end gap-[2px] h-3.5" aria-hidden="true">
+                    <span className="w-[2.5px] h-full bg-[#D4AF37] rounded-[1px] eq-bar eq-bar-playing-1" />
+                    <span className="w-[2.5px] h-full bg-[#D4AF37] rounded-[1px] eq-bar eq-bar-playing-2" />
+                    <span className="w-[2.5px] h-full bg-[#D4AF37] rounded-[1px] eq-bar eq-bar-playing-3" />
+                  </span>
+                  <span>Turn on music</span>
+                </button>
+              )}
+
+              <WhatsAppWidget />
+            </div>
           )}
 
           {/* Non-blocking subtle confirmation toast */}

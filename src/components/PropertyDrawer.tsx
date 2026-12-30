@@ -85,7 +85,7 @@ export const PropertyDrawer: React.FC<PropertyDrawerProps> = ({
     fullName ? ` Name: ${fullName}.` : ''
   }${preferredDate ? ` Preferred date: ${preferredDate} at ${preferredSlot}.` : ''}`;
 
-  const whatsappHref = `https://wa.me/2348090000412?text=${encodeURIComponent(whatsappSummary)}`;
+  const whatsappHref = `https://wa.me/2347032964052?text=${encodeURIComponent(whatsappSummary)}`;
 
   const handleBookSubmit = (e: React.FormEvent) => {
     e.preventDefault();
