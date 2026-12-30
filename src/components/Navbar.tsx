@@ -77,6 +77,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
           <button
             type="button"
+            data-music-toggle="true"
             onClick={onToggleMusic}
             aria-label={musicLabel}
             aria-pressed={isMusicPlaying}

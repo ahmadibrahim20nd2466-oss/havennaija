@@ -99,26 +99,31 @@ export default function App() {
     let mounted = true;
 
     const hydrateRemoteData = async () => {
-      try {
-        const remoteListings = await fetchListingsFromFirestore();
-        if (mounted && remoteListings.length > 0) {
-          setCatalog(remoteListings);
-        }
-      } catch {
-        // Keep bundled catalog gracefully if remote catalog is empty/unreachable
-      }
-      try {
-        const cfg = await fetchSiteMedia();
-        if (mounted) setSiteMedia(cfg);
-      } catch {
-        // Keep defaults gracefully
-      }
-      try {
-        const clips = await fetchJobClips();
-        if (mounted) setJobClips(clips);
-      } catch {
-        // Keep empty list gracefully
-      }
+      void fetchListingsFromFirestore()
+        .then((remoteListings) => {
+          if (mounted && remoteListings.length > 0) {
+            setCatalog(remoteListings);
+          }
+        })
+        .catch(() => {
+          // Keep bundled catalog gracefully if remote catalog is empty/unreachable
+        });
+
+      void fetchSiteMedia()
+        .then((cfg) => {
+          if (mounted) setSiteMedia(cfg);
+        })
+        .catch(() => {
+          // Keep defaults gracefully
+        });
+
+      void fetchJobClips()
+        .then((clips) => {
+          if (mounted) setJobClips(clips);
+        })
+        .catch(() => {
+          // Keep empty list gracefully
+        });
     };
 
     void hydrateRemoteData();
@@ -160,7 +165,7 @@ export default function App() {
     };
   }, [siteMedia.musicUrl]);
 
-  // Allow background music to play automatically once ready (with first-tap unlock if browser blocks autoplay)
+  // Pre-buffer audio immediately during the 3-second splash so it is decoded and ready at t=3000ms
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -169,47 +174,81 @@ export default function App() {
       setIsMusicPlaying(false);
       return;
     }
+    audio.volume = 0.5;
+    audio.preload = 'auto';
+    audio.load();
+  }, [resolvedMusicSrc]);
 
-    audio.volume = 0.45;
+  // Start background music immediately when the dashboard appears (right as the 3-second splash ends)
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio || !resolvedMusicSrc) return;
+    if (showSplash) {
+      // Keep unmuted sound silent until the dashboard is revealed; muted pre-play keeps decoding hot.
+      return;
+    }
+
     let removed = false;
+    const syncPlayingState = () => {
+      const el = audioRef.current;
+      setIsMusicPlaying(Boolean(el && !el.paused && !el.muted));
+    };
 
     const cleanupUnlockListeners = () => {
       if (removed) return;
       removed = true;
-      window.removeEventListener('pointerdown', tryStartOnInteraction);
-      window.removeEventListener('click', tryStartOnInteraction);
-      window.removeEventListener('touchstart', tryStartOnInteraction);
-      window.removeEventListener('keydown', tryStartOnInteraction);
+      window.removeEventListener('pointerdown', tryUnmuteOnInteraction, true);
+      window.removeEventListener('click', tryUnmuteOnInteraction, true);
+      window.removeEventListener('touchstart', tryUnmuteOnInteraction, true);
+      window.removeEventListener('keydown', tryUnmuteOnInteraction, true);
     };
 
-    const attemptPlay = () => {
-      if (userPausedMusicRef.current || !audioRef.current) return;
-      const playPromise = audioRef.current.play();
+    const attemptUnmutedPlay = () => {
+      const el = audioRef.current;
+      if (userPausedMusicRef.current || !el) return;
+      el.muted = false;
+      el.volume = 0.5;
+      const playPromise = el.play();
       if (playPromise && typeof playPromise.then === 'function') {
         playPromise
           .then(() => {
-            setIsMusicPlaying(true);
+            syncPlayingState();
             cleanupUnlockListeners();
           })
           .catch(() => {
-            // Browser blocked autoplay until first user interaction; unlock listeners stay armed.
+            // Browser blocked unmuted autoplay before first gesture: keep muted buffer running hot
+            // and unmute instantaneously on the visitor's first interaction anywhere on the page.
+            if (!userPausedMusicRef.current && audioRef.current) {
+              audioRef.current.muted = true;
+              const mutedPromise = audioRef.current.play();
+              if (mutedPromise && typeof mutedPromise.catch === 'function') {
+                mutedPromise.catch(() => {
+                  // Ignore if browser also blocks muted playback
+                });
+              }
+            }
+            syncPlayingState();
           });
       }
     };
 
-    function tryStartOnInteraction() {
+    function tryUnmuteOnInteraction(event: Event) {
       if (userPausedMusicRef.current) {
         cleanupUnlockListeners();
         return;
       }
-      attemptPlay();
+      const target = event.target as HTMLElement | null;
+      if (target && typeof target.closest === 'function' && target.closest('[data-music-toggle="true"]')) {
+        return;
+      }
+      attemptUnmutedPlay();
     }
 
-    attemptPlay();
-    window.addEventListener('pointerdown', tryStartOnInteraction, { passive: true });
-    window.addEventListener('click', tryStartOnInteraction, { passive: true });
-    window.addEventListener('touchstart', tryStartOnInteraction, { passive: true });
-    window.addEventListener('keydown', tryStartOnInteraction, { passive: true });
+    attemptUnmutedPlay();
+    window.addEventListener('pointerdown', tryUnmuteOnInteraction, { capture: true, passive: true });
+    window.addEventListener('click', tryUnmuteOnInteraction, { capture: true, passive: true });
+    window.addEventListener('touchstart', tryUnmuteOnInteraction, { capture: true, passive: true });
+    window.addEventListener('keydown', tryUnmuteOnInteraction, { capture: true, passive: true });
 
     return () => {
       cleanupUnlockListeners();
@@ -227,13 +266,15 @@ export default function App() {
     }
     const audio = audioRef.current;
     if (!audio) return;
-    if (isMusicPlaying) {
+    const isAudiblyPlaying = !audio.paused && !audio.muted;
+    if (isAudiblyPlaying) {
       userPausedMusicRef.current = true;
       audio.pause();
       setIsMusicPlaying(false);
     } else {
       userPausedMusicRef.current = false;
-      audio.volume = 0.45;
+      audio.muted = false;
+      audio.volume = 0.5;
       audio
         .play()
         .then(() => {
@@ -385,11 +426,17 @@ export default function App() {
         ref={audioRef}
         src={resolvedMusicSrc || undefined}
         loop
-        autoPlay
         playsInline
         preload="auto"
         onPause={() => setIsMusicPlaying(false)}
-        onPlay={() => setIsMusicPlaying(true)}
+        onPlay={() => {
+          const el = audioRef.current;
+          setIsMusicPlaying(Boolean(el && !el.paused && !el.muted));
+        }}
+        onVolumeChange={() => {
+          const el = audioRef.current;
+          setIsMusicPlaying(Boolean(el && !el.paused && !el.muted));
+        }}
       />
       {route === 'admin' ? (
         <AdminPortal

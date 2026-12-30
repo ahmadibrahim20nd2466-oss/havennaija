@@ -907,6 +907,50 @@ export async function deleteJobClip(id: string): Promise<void> {
 const MUSIC_CHUNK_CHARS = 400000;
 const MAX_MUSIC_CHUNKS = 25; // ~7.5 MB binary MP3/audio max in Firestore fallback
 const MAX_FIRESTORE_AUDIO_BYTES = 7 * 1024 * 1024;
+const MUSIC_CACHE_NAME = 'havennaija-music-v1';
+const MUSIC_CACHE_PREFIX = 'https://havennaija.cache/siteMusic/';
+
+async function readCachedMusicBlob(trackId: string): Promise<Blob | null> {
+  if (!trackId || typeof window === 'undefined' || !('caches' in window)) {
+    return null;
+  }
+  try {
+    const cache = await window.caches.open(MUSIC_CACHE_NAME);
+    const match = await cache.match(`${MUSIC_CACHE_PREFIX}${trackId}`);
+    if (!match) return null;
+    const blob = await match.blob();
+    return blob.size > 0 ? blob : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeCachedMusicBlob(trackId: string, blob: Blob, mimeType: string): Promise<void> {
+  if (!trackId || typeof window === 'undefined' || !('caches' in window)) {
+    return;
+  }
+  try {
+    const cache = await window.caches.open(MUSIC_CACHE_NAME);
+    const cacheUrl = `${MUSIC_CACHE_PREFIX}${trackId}`;
+    const existingKeys = await cache.keys();
+    await Promise.all(
+      existingKeys
+        .filter((req) => req.url !== cacheUrl)
+        .map((req) => cache.delete(req)),
+    );
+    await cache.put(
+      cacheUrl,
+      new Response(blob, {
+        headers: {
+          'Content-Type': mimeType || 'audio/mpeg',
+          'Cache-Control': 'public, max-age=31536000',
+        },
+      }),
+    );
+  } catch {
+    // Cache API may be unavailable in restricted iframes or private mode; ignore gracefully.
+  }
+}
 
 function uint8ToBase64(bytes: Uint8Array): string {
   const step = 0x8000;
@@ -1023,6 +1067,9 @@ export async function uploadMusicTrack(
     handleFirestoreError(error, OperationType.WRITE, 'siteMusic/manifest');
   }
 
+  // Warm the local audio cache immediately so subsequent playback is instantaneous
+  void writeCachedMusicBlob(trackId, new Blob([buffer], { type: mimeType }), mimeType);
+
   return `/siteMusic/${trackId}`;
 }
 
@@ -1036,6 +1083,15 @@ export async function resolveMusicPlayableUrl(
   }
 
   const expectedTrackId = trimmed.replace('/siteMusic/', '').trim();
+
+  // Check local Cache API first for near-instant startup during the 3s splash
+  if (expectedTrackId) {
+    const cachedBlob = await readCachedMusicBlob(expectedTrackId);
+    if (cachedBlob) {
+      return { src: URL.createObjectURL(cachedBlob), isBlob: true };
+    }
+  }
+
   try {
     const manifestSnap = await getDoc(doc(db, 'siteMusic', 'manifest'));
     if (!manifestSnap.exists()) return { src: '', isBlob: false };
@@ -1067,6 +1123,7 @@ export async function resolveMusicPlayableUrl(
 
     const bytes = base64ToUint8(combined);
     const blob = new Blob([bytes.buffer as ArrayBuffer], { type: mimeType });
+    void writeCachedMusicBlob(trackId, blob, mimeType);
     return { src: URL.createObjectURL(blob), isBlob: true };
   } catch {
     return { src: '', isBlob: false };
