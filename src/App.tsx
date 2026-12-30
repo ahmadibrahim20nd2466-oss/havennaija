@@ -50,7 +50,9 @@ function readStored<T>(key: string, fallback: T): T {
 
 export default function App() {
   const [route, setRoute] = useState<'home' | 'admin'>(() =>
-    window.location.hash === '#admin' ? 'admin' : 'home',
+    window.location.hash === '#admin' || window.location.pathname.replace(/\/+$/, '') === '/admin'
+      ? 'admin'
+      : 'home',
   );
   const [catalog, setCatalog] = useState<PropertyListing[]>(PROPERTY_LISTINGS);
   const [listingType, setListingType] = useState<ListingType | 'all'>('all');
@@ -95,13 +97,19 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  // Sync #admin hash routing
+  // Sync #admin hash and /admin path routing
   useEffect(() => {
-    const handleHashChange = () => {
-      setRoute(window.location.hash === '#admin' ? 'admin' : 'home');
+    const syncRoute = () => {
+      const isAdminRoute =
+        window.location.hash === '#admin' || window.location.pathname.replace(/\/+$/, '') === '/admin';
+      setRoute(isAdminRoute ? 'admin' : 'home');
     };
-    window.addEventListener('hashchange', handleHashChange);
-    return () => window.removeEventListener('hashchange', handleHashChange);
+    window.addEventListener('hashchange', syncRoute);
+    window.addEventListener('popstate', syncRoute);
+    return () => {
+      window.removeEventListener('hashchange', syncRoute);
+      window.removeEventListener('popstate', syncRoute);
+    };
   }, []);
 
   // Hydrate public catalog, site media & job clips; retry automatically when connectivity returns
@@ -397,7 +405,11 @@ export default function App() {
   };
 
   const backToHome = () => {
-    window.location.hash = '';
+    if (window.location.pathname.replace(/\/+$/, '') === '/admin') {
+      window.history.replaceState(null, '', '/');
+    } else {
+      window.location.hash = '';
+    }
     setRoute('home');
     window.scrollTo({ top: 0, behavior: 'auto' });
   };

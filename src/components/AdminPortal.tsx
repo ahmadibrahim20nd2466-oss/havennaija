@@ -1,5 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  User,
+} from 'firebase/auth';
 import {
   ArrowLeft,
   Building2,
@@ -185,7 +192,48 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     }, 3200);
   };
 
+  const isStandaloneBrowser =
+    typeof window !== 'undefined' && window.top === window.self;
+
+  const formatAuthError = useCallback((err: unknown): string => {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code)
+        : '';
+    const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
+
+    if (code === 'auth/unauthorized-domain') {
+      return `This browser domain (${hostname}) is not authorized for Google Sign-In yet. Open Firebase Console → Authentication → Settings → Authorized domains, add "${hostname}", and try again.`;
+    }
+    if (code === 'auth/popup-closed-by-user') {
+      return 'Sign-in popup was closed before completing.';
+    }
+    if (code === 'auth/cancelled-popup-request') {
+      return 'Another sign-in attempt is already open. Please finish or close it and try again.';
+    }
+    if (code === 'auth/popup-blocked') {
+      return 'Your browser blocked the Google sign-in popup. Allow popups for this site or use "Sign in without popup" below.';
+    }
+    if (code === 'auth/network-request-failed') {
+      return 'Could not reach Google Sign-In. Check your internet connection and try again.';
+    }
+    if (code === 'auth/web-storage-unsupported') {
+      return 'Browser storage/cookies are blocked. Enable cookies or open this page in a regular (non-private) browser window.';
+    }
+    if (code === 'auth/operation-not-allowed') {
+      return 'Google Sign-In is not enabled in Firebase Console → Authentication → Sign-in method.';
+    }
+    return code
+      ? `Google sign-in failed (${code}). Please try again or use "Sign in without popup" below.`
+      : 'Google sign-in could not be completed. Please allow popups and try again.';
+  }, []);
+
   useEffect(() => {
+    // Handle returning redirect sign-in on standalone desktop/mobile browsers
+    void getRedirectResult(auth).catch((err) => {
+      setAuthError(formatAuthError(err));
+    });
+
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
       setAuthError('');
@@ -210,7 +258,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       }
     });
     return unsubscribe;
-  }, []);
+  }, [formatAuthError]);
 
   const onListingsChangedRef = useRef(onListingsChanged);
   const onSiteMediaChangedRef = useRef(onSiteMediaChanged);
@@ -268,13 +316,36 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      const message = err instanceof Error ? err.message : '';
-      if (message.includes('popup-closed-by-user')) {
-        setAuthError('Sign-in popup was closed before completing.');
-      } else {
-        setAuthError('Google sign-in could not be completed. Please allow popups and try again.');
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      // Outside the preview iframe, seamlessly switch to full-page redirect if popup is blocked or unsupported
+      if (
+        isStandaloneBrowser &&
+        (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment')
+      ) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectErr) {
+          setAuthError(formatAuthError(redirectErr));
+          return;
+        }
       }
+      setAuthError(formatAuthError(err));
     } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleGoogleRedirectSignIn = async () => {
+    setAuthError('');
+    setSigningIn(true);
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err) {
+      setAuthError(formatAuthError(err));
       setSigningIn(false);
     }
   };
@@ -569,6 +640,17 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               </svg>
               <span>{signingIn ? 'Opening Google Sign-In…' : 'Continue with Google'}</span>
             </button>
+
+            {isStandaloneBrowser && (
+              <button
+                type="button"
+                onClick={handleGoogleRedirectSignIn}
+                disabled={signingIn}
+                className="mt-2.5 w-full py-2 text-xs text-[#1B4332] hover:underline disabled:opacity-60 cursor-pointer"
+              >
+                Popup blocked in this browser? Sign in without popup
+              </button>
+            )}
 
             <div className="mt-6 pt-5 border-t border-[#DDE4DE] text-xs text-[#414844] space-y-1.5">
               <p>
