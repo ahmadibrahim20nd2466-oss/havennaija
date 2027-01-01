@@ -1,0 +1,21 @@
+{
+  "name": "HavenNaija — Verified Homes, Zero Stress",
+  "short_name": "HavenNaija",
+  "description": "Abuja's trust-first real estate marketplace with verified titles, transparent Total Package pricing, and direct WhatsApp physical inspection booking.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#1B4332",
+  "icons": [
+    {
+      "src": "/android-chrome-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/android-chrome-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
